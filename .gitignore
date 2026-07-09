@@ -47,6 +47,7 @@ tsconfig.tsbuildinfo
 .env
 .env.local
 .env.*.local
+config/config.env
 
 # API specs (contains auth details)
 incidents-public-api-neris-v1.json
