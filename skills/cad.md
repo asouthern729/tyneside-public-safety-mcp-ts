@@ -1,0 +1,431 @@
+---
+name: cad
+type: mcp-tool-collection
+version: 1.0.0
+description: Analyze Franklin PD 9-1-1 CAD (Computer Aided Dispatch) data to answer operational questions about call patterns, peak times, and incident types.
+author: Franklin Public Safety
+tags:
+  - cad
+  - dispatch
+  - 911
+  - emergency-response
+  - operational-analytics
+tools:
+  - cad_call_volume
+  - cad_calls_by_hour
+  - cad_calls_by_day_of_week
+  - cad_top_call_types
+  - cad_incident_search
+  - cad_incident_activity_log
+  - cad_query
+---
+
+# CAD Operations Skill
+
+## Overview
+
+This skill provides access to Franklin PD's comprehensive CAD (Computer Aided Dispatch) dataset spanning multiple years of 9-1-1 call data. Use these tools to analyze dispatch patterns, identify peak hours, evaluate response trends, and support operational planning.
+
+## Data Source
+
+**View:** `vw_CAD_All` (GISAVL database on COFDBV06)
+
+**Coverage:** Multi-year 9-1-1 CAD records including:
+- Call receipts and dispositions
+- Agency/unit assignments
+- Incident types and locations
+- Response timestamps
+- Elapsed time metrics (phone-to-queue, queue-to-dispatch, etc.)
+- Geographic coordinates
+
+**35 columns** including Response Date, Agency, Incident Type, Location, timestamps (Phone Pick Up, First Keystroke, Call Closed, Unit Assigned, Unit Enroute, Unit Arrived), disposition codes, and response time tracking.
+
+## Available Tools
+
+### 1. `cad_calls_by_hour`
+Identify peak call volume hours to optimize staffing and resource allocation.
+
+**Use cases:**
+- "When is the busiest time of day for Franklin PD?"
+- "What hours see the most calls?"
+- "Show call volume by hour for the last 30 days"
+
+**Parameters:**
+- `agency` (optional): Filter by agency (e.g., "FRANKLIN PD", "FRANKLIN FIRE")
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+**Output:** 24 rows (one per hour 0–23) with call counts
+
+---
+
+### 2. `cad_calls_by_day_of_week`
+Analyze call distribution across days of the week for workforce planning and scheduling.
+
+**Use cases:**
+- "Which day of the week has the most calls?"
+- "Do weekends differ from weekdays?"
+- "Show call patterns by day of week"
+
+**Parameters:**
+- `agency` (optional): Filter by agency
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+**Output:** Up to 7 rows with day name, day-of-week number (1=Sunday, 7=Saturday), and call count
+
+---
+
+### 3. `cad_call_volume`
+Count total calls in a date range with optional breakdown by date and agency.
+
+**Use cases:**
+- "How many calls came in last month?"
+- "Show calls per day for January"
+- "Compare call volume between agencies"
+
+**Parameters:**
+- `startDate` (required): Start date (YYYY-MM-DD)
+- `endDate` (required): End date (YYYY-MM-DD)
+- `agency` (optional): Filter by specific agency
+- `groupByDate` (optional): Group by date (default: false, groups by agency only)
+
+**Output:** Total count; if `groupByDate=true`, breakdown by date and agency
+
+---
+
+### 4. `cad_top_call_types`
+Identify most frequent incident types to prioritize training and resources.
+
+**Use cases:**
+- "What are the most common call types?"
+- "What calls do we handle most often?"
+- "Show top 10 incident types for this quarter"
+
+**Parameters:**
+- `limit` (optional): Max call types to return (default: 20, max: 100)
+- `agency` (optional): Filter by agency
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+**Output:** Ranked list of incident types with call counts
+
+---
+
+### 5. `cad_incident_search`
+Search and analyze incidents with a lightweight column set optimized for large result sets. Returns essential incident details without verbose raw timestamps, plus geographic coordinates for mapping and spatial analysis.
+
+**Use cases:**
+- "Give me an analysis of all MVC incidents within Franklin, TN city limits"
+- "Show all fire calls in the last 30 days with response times"
+- "List all violent crime incidents in June"
+- "Find all incidents at a specific address"
+
+**Parameters:**
+- `startDate` (required): Start date (YYYY-MM-DD)
+- `endDate` (required): End date (YYYY-MM-DD)
+- `incidentType` (optional): Filter by incident type (partial match)
+- `jurisdiction` (optional): Filter by jurisdiction/department (exact match)
+- `agency` (optional): Filter by agency type ("FIRE" or "LAW")
+- `disposition` (optional): Filter by disposition (partial match)
+- `limit` (optional): Number of rows to return 
+  - **Default: 400 rows** (used if not specified)
+  - **Maximum allowed: 2,000 rows** (can request up to 2000 for large datasets)
+
+**Output:** Lightweight table with 12 columns:
+- Incident Number
+- incident_date (date only, not full timestamp)
+- hour_of_day (0–23)
+- Incident Type
+- Problem (detailed problem classification)
+- Address
+- Jurisdiction
+- Agency
+- Disposition
+- response_minutes (calculated: time from phone pickup to first unit arrival)
+- Latitude (geographic coordinate — use for mapping and hotspot analysis)
+- Longitude (geographic coordinate — use for mapping and hotspot analysis)
+
+**Large Dataset Support:** This tool is designed for broad analytical queries. If your query would return more than 400 incidents, explicitly request a higher limit up to 2,000 rows (e.g., `limit: 1500` or `limit: 2000`). Returns a slim column set ideal for context window efficiency even with large result sets.
+
+**Note:** For custom column selection or targeted lookups, use `cad_query`.
+
+---
+
+### 6. `cad_incident_activity_log`
+Retrieve unit status changes and system events for a specific incident to build accurate dispatch/status timelines. Returns chronological activity entries ideal for populating `timelineEvents` in breadcrumb reports.
+
+**Use cases:**
+- "Show all status changes for incident 2606139582"
+- "What time did units get dispatched vs. arrive on scene for this call?"
+- "Get the activity log for incident 2606139582, filtering out noise events"
+- "What events happened between dispatch and unit arrival?"
+
+**Parameters:**
+- `incidentNumber` (required): CAD incident number (10-digit format, e.g., "2606139582")
+- `operationalOnly` (optional): If true (default), filter noise events (Incident Viewed, Custom Timer, etc.). If false, return all activities.
+- `unit` (optional): Filter to a specific Radio Name (e.g., "FK174", "411FK")
+- `limit` (optional): Max rows to return (default: 500, max: 5000)
+
+**Output:** Chronological table with 4 columns:
+- `Incident ID` — internal incident identifier (use with AVL tools like `avl_incident_track`)
+- `Radio Name` — unit designation (e.g., "411FK", "301FK")
+- `datetime` — timestamp of activity (ISO format)
+- `Activity` — human-readable event description
+
+**Activity Value Reference (for breadcrumb timeline mapping):**
+| Activity | Breadcrumb Dot Type | Meaning |
+|----------|-------------------|---------|
+| `Disp` | dot-cad | Unit dispatched (call assignment) |
+| `Enrt` | dot-depart | Unit en route to scene |
+| `On Scene` | dot-arrive | Unit arrived on scene |
+| `Staged` | dot-staged | Unit staged (awaiting assignment) |
+| `Pt Contact` | dot-ems | Patient contact (EMS-relevant) |
+| `Available` | dot-cad (dim) | Unit became available (cleared from call) |
+| `Response Closed` | dot-cad (dim) | Incident/response closed |
+| `Acknowledge` | operational marker | Unit acknowledged dispatch |
+| `Leave 2nd Loc` | operational marker | Unit left secondary location |
+| `Arrive 2nd Loc` | operational marker | Unit arrived at secondary location |
+| `Disposition` | operational marker | Disposition was set |
+
+**Noise Events (filtered by default when `operationalOnly=true`):**
+- `Incident Viewed` — user viewed incident in CAD (not operational)
+- `[Query]` — database query event (system artifact)
+- `Custom Timer` / `Reset Custom Timer *` — timer management (not operational state)
+- `Incident Late Timer` — timer status (not operational state)
+- `Reset System Timer` — system timer (not operational state)
+- `Incident Stacking` — CAD internal flag (not operational)
+
+**Example Workflow for Breadcrumb Reports:**
+1. Call `cad_incident_activity_log` with incident number to get status change timeline
+2. Map returned `Activity` values to breadcrumb `timelineEvents` dot types using the reference table above
+3. Merge with AVL breadcrumb data (from `avl_incident_track`) sorted by `datetime`
+4. Pass combined `timelineEvents` array to `render_breadcrumb_report` for visualization
+
+**Important:** The `Incident ID` returned here links directly to AVL incident views (`vw_AVL_FFD_Incident`, `vw_AVL_FPD_Incident`), enabling seamless integration with AVL tracking tools.
+
+---
+
+### 7. `cad_query`
+Execute custom SQL SELECT queries against `vw_CAD_All` for ad-hoc analysis.
+
+**Use cases:**
+- "How many calls had response times over 10 minutes?"
+- "Show locations with the highest call volume"
+- "Query specific incident codes and their patterns"
+
+**Parameters:**
+- `sql` (required): SELECT query (must reference `vw_CAD_All` and be SELECT-only)
+- `limit` (optional): Max rows to return (default: 500, max: 10000)
+
+**Validation:** Query must be SELECT-only and reference `vw_CAD_All`
+
+---
+
+## Critical Distinction: Agency vs. Jurisdiction
+
+**IMPORTANT:** When Claude needs to filter for a specific department (e.g., "Franklin PD" or "Franklin FD"), use the **`Jurisdiction`** column, NOT `Agency`.
+
+- **`Jurisdiction`** = Specific department (e.g., "FRANKLIN PD", "Franklin FD", "FVPD", "Williamson Co SO")
+  - This is what you use when someone asks: "What calls did Franklin PD handle?"
+  - Examples: "FRANKLIN PD", "Franklin FD", "BWPD", "Dickson Co SO"
+
+- **`Agency`** = General category type (e.g., LAW, FIRE, EMA, ANIMAL)
+  - This is broader classification
+  - Use when asking: "What types of calls do law enforcement handle?" (LAW) vs fire (FIRE)
+
+**All CAD tools filter by Jurisdiction** to target specific departments. Use the Jurisdictions Reference table below to find the exact spelling and format.
+
+---
+
+## Key Columns Reference
+
+When using `cad_query`, these columns are available:
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `Incident Number` | varchar | Unique incident ID |
+| `Response Date` | datetime | **Use for date filtering** |
+| `Agency` | varchar | Dispatch unit (e.g., "FRANKLIN PD") |
+| `Incident Type` | varchar | **Use for call type filtering** |
+| `Problem` | varchar | Detailed problem classification |
+| `Location` | varchar | Incident location description |
+| `Address`, `City`, `ZIP`, `County` | varchar | Geographic data |
+| `Longitude`, `Latitude` | float | Coordinates |
+| `Phone Pick Up Time` | datetime | When call was received |
+| `First Call Taking Keystroke Time` | datetime | When dispatch began |
+| `Call Entered Queue Time` | datetime | Queue timestamp |
+| `Call Taking Complete Time` | datetime | Call taking finished |
+| `Call Closed Time` | datetime | Incident closed |
+| `First Unit Assigned Time` | datetime | Unit assignment time |
+| `First Unit Enroute Time` | datetime | Unit left station |
+| `First Unit Arrived Time` | datetime | Unit arrived at scene |
+| `*Elapsed Time` | varchar | Pre-calculated intervals |
+| `Disposition` | varchar | Call outcome/resolution |
+| `Active Call` | int | Active flag (0/1) |
+
+---
+
+## Example Queries
+
+### Peak Hours Analysis
+```
+Tool: cad_calls_by_hour
+Parameters: agency="FRANKLIN PD", startDate="2025-06-01", endDate="2025-06-30"
+Interpretation: Identify which hours 6-30 see peak call volume to optimize shift patterns
+```
+
+### Weekly Staffing Planning
+```
+Tool: cad_calls_by_day_of_week
+Parameters: startDate="2025-01-01", endDate="2025-06-01"
+Interpretation: Monday-Sunday pattern over 6 months; use to recommend staffing adjustments
+```
+
+### Incident Type Distribution
+```
+Tool: cad_top_call_types
+Parameters: limit=15, startDate="2025-01-01", endDate="2025-06-01"
+Interpretation: Top 15 incident types; compare to training curriculum and resource allocation
+```
+
+### MVC Incident Analysis (Large Dataset)
+```
+Tool: cad_incident_search
+Parameters: 
+  incidentType="MVC"
+  jurisdiction="FRANKLIN PD"
+  startDate="2025-03-01"
+  endDate="2025-06-01"
+  limit: 2000
+Interpretation: Comprehensive dataset of all motor vehicle collisions in Franklin PD over 3 months; explicitly request higher limit to capture full dataset beyond default 400 rows
+```
+
+### Custom Response Time Analysis
+```
+Tool: cad_query
+SQL: SELECT TOP 100 [Agency], DATEDIFF(MINUTE, [Phone Pick Up Time], [First Unit Arrived Time]) AS response_min
+     FROM vw_CAD_All
+     WHERE [Response Date] >= '2025-01-01'
+     ORDER BY response_min DESC
+Interpretation: Units with longest response times; identify process bottlenecks
+```
+
+---
+
+## Context for Claude
+
+When analyzing CAD data:
+
+1. **Always specify date ranges** — CAD data spans multiple years; constrain queries to relevant periods (e.g., "last 30 days", "this quarter")
+
+2. **Filter by agency when relevant** — Franklin has multiple dispatch agencies; narrow analysis unless comparing across agencies
+
+3. **Use `cad_calls_by_hour` for staffing** — Peak hours directly inform shift scheduling and resource positioning
+
+4. **Use `cad_calls_by_day_of_week` for trend planning** — Weekday/weekend patterns reveal structural demand differences
+
+5. **Use `cad_top_call_types` for training focus** — High-frequency call types warrant procedural training investment
+
+6. **Use `cad_incident_search` for broad incident analysis** — When analyzing many incidents (e.g., "all MVCs in Franklin"), use this slim-column tool to avoid context window overflow. Returns essential details without raw timestamps.
+
+7. **Use `cad_incident_activity_log` for timeline building** — When building breadcrumb reports or event timelines, call this tool with a specific `incidentNumber` to get all unit status changes (Dispatched, En Route, On Scene, etc.). Use `operationalOnly=true` (default) to filter noise; set `false` only if you need complete audit trail. Map returned `Activity` values to breadcrumb `dot-type` values for visualization.
+
+8. **Breadcrumb reports are published, not displayed** — When calling `render_breadcrumb_report` via the AVL skill, the report is published to a public URL and does NOT appear in this chat. The tool returns an HTTPS link—tell the user to click it to view the report in their browser. The report can be shared with anyone (no auth required).
+
+9. **Use `cad_query` for deep dives** — When a pre-built tool doesn't fit the question, write a targeted SELECT. Best for targeted lookups and custom analysis, not for broad queries returning many rows.
+
+9. **Response times matter** — Elapsed time columns track dispatch efficiency; use for performance metrics. Supplement with AVL `avl_incident_response_time` tool for GPS-derived metrics like first movement (departure) and last breadcrumb (arrival).
+
+10. **Coordinates available** — Longitude/Latitude enable geographic clustering and hotspot analysis
+
+11. **Disposition codes** — Outcome classification (e.g., arrest, medical transport, false alarm) enables outcome analysis
+
+12. **No write access** — All tools are SELECT-only; CAD data is read-only for analysis
+
+---
+
+## Typical Workflows
+
+### Operational Planning
+1. Run `cad_calls_by_hour` to identify peak hours
+2. Run `cad_calls_by_day_of_week` to confirm weekly patterns
+3. Run `cad_top_call_types` to see dominant incident types
+4. **Recommendation:** Adjust shift start times and staffing levels based on peaks
+
+### Incident Response Training
+1. Run `cad_top_call_types` (limit: 10)
+2. For each top type, run `cad_query` to find example cases and patterns
+3. **Recommendation:** Develop training curriculum focused on high-frequency incidents
+
+### Response Time Analysis
+1. Run `cad_query` with response time calculations
+2. Filter by agency and date range
+3. Compare against benchmarks
+4. **Recommendation:** Identify bottlenecks (phone-to-queue delay, queue-to-dispatch, etc.)
+
+### Mutual Aid & Surge Planning
+1. Run `cad_calls_by_day_of_week` and `cad_calls_by_hour`
+2. Identify peak demand periods
+3. Run `cad_query` to cross-reference agencies during peaks
+4. **Recommendation:** Pre-position mutual aid agreements; stage resources before peaks
+
+### Building Breadcrumb Reports (CAD + AVL Timeline)
+1. Start with a specific incident number (e.g., from `cad_incident_search` results)
+2. Call `cad_incident_activity_log` with that `incidentNumber` to get all status changes (Disp, Enrt, On Scene, etc.)
+3. From the returned `Incident ID`, call AVL tools (`avl_incident_track`) to get GPS breadcrumbs
+4. Merge both datasets (CAD activity log + AVL breadcrumbs) into a sorted `timelineEvents` array:
+   - CAD activities (Disp → dot-cad, Enrt → dot-depart, On Scene → dot-arrive, etc.)
+   - AVL breadcrumb positions and movement (GPS tracks, speed changes)
+5. Call `render_breadcrumb_report` with the merged `timelineEvents` array
+6. **⚠️ Important:** The report is published to a public server and NOT displayed in this chat
+   - A **shareable HTTPS URL** is returned (e.g., `https://mcp.franklintn.gov/cad-reports/breadcrumb-2606139582.html`)
+   - **Click the URL** in the response to view the report in your browser
+   - Share the link with team members or stakeholders—no authentication required
+   - Reports auto-delete after 7 days
+7. **Result:** Complete dispatch-to-arrival narrative with both CAD events and unit movement, accessible via public URL
+
+---
+
+## Jurisdictions Reference
+
+When filtering by jurisdiction or interpreting results, use these codes:
+
+| Code | Full Name |
+|------|-----------|
+| FVPD | Fairview Police Department |
+| FKPD | Franklin Police Department |
+| SHPD | Spring Hill Police Department |
+| BWPD | Brentwood Police Department |
+| NVPD | Nolensville Police Department |
+| WCSO | Williamson County Sheriff's Office |
+| MNPD | Metropolitan Nashville Police Department |
+| Franklin FD | Franklin Fire Department |
+| Fairview FD | Fairview Fire Department |
+| Brentwood FD | Brentwood Fire Department |
+| Williamson Fire Rescue | Williamson Fire Rescue |
+| Arrington FD | Arrington Fire Department |
+| Spring Hill FD | Spring Hill Fire Department |
+| Nolensville FD | Nolensville Fire Department |
+| Dickson Co SO | Dickson County Sheriff's Office |
+| Hickman Co SO | Hickman County Sheriff's Office |
+| Cheatham Co SO | Cheatham County Sheriff's Office |
+| Maury Co SO | Maury County Sheriff's Office |
+| Marshall Co SO | Marshall County Sheriff's Office |
+| Rutherford Co SO | Rutherford County Sheriff's Office |
+| Williamson Co EMA | Williamson County Emergency Management Agency |
+| Williamson Co Rescue Squad | Williamson County Rescue Squad |
+| Animal Control | Animal Control |
+| ANML CTRL | Animal Control |
+| NULL | Unknown/Unspecified |
+
+---
+
+## Notes
+
+- All timestamps are in local time (US Central)
+- Date parameters use YYYY-MM-DD format
+- Agency names are exact strings (e.g., "FRANKLIN PD", not "Franklin" or "FPD")
+- Jurisdiction values match the list above exactly (including case and spacing)
+- Elapsed time columns are VARCHAR (pre-calculated); use Response Date and specific timestamps for custom calculations
+- Query results default to 500 rows; increase `limit` parameter as needed (max 10000)

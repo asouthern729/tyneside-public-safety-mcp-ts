@@ -1,0 +1,452 @@
+---
+name: avl
+type: mcp-tool-collection
+version: 1.0.0
+description: Track apparatus Automatic Vehicle Location (AVL) data to analyze unit movement, detect when units began responding, and replay unit routes during emergency incidents.
+author: Franklin Public Safety
+tags:
+  - avl
+  - gps-tracking
+  - apparatus-movement
+  - vehicle-location
+  - operational-analytics
+tools:
+  - avl_unit_movement_start
+  - avl_unit_track
+  - avl_incident_track
+  - avl_incident_response_time
+  - avl_query
+  - render_breadcrumb_report
+---
+
+# AVL Operations Skill
+
+## Overview
+
+This skill provides access to Franklin PD's Automatic Vehicle Location (AVL) dataset — GPS breadcrumbs emitted by apparatus approximately every 10 seconds while units are active. Use these tools to track unit movement, determine when units began responding, analyze response routes, and support operational decision-making.
+
+## Data Source
+
+**Views:** `vw_AVL_FFD` (Franklin Fire Department) and `vw_AVL_FPD` (Franklin Police Department) on COFDBV06/GISAVL database
+
+**Coverage:** Multi-year apparatus GPS tracking including:
+- Breadcrumb timestamps (~10-second pings)
+- Unit position (latitude/longitude)
+- Speed and heading data
+- Location descriptions
+- Agency and jurisdiction assignments
+- Links to CAD incidents via `[Incident Number]`
+
+**13 columns** including Date / Time, Vehicle Name, Speed, Heading, Location, Coordinates, Agency, Jurisdiction, Incident Number, Incident ID, Radio Name, Radio Code, and more.
+
+**Incident-specific views** (`vw_AVL_FFD_Incident` and `vw_AVL_FPD_Incident`) include the same 13 columns, with `Incident Number` as a varchar (10-digit format, e.g., "2605128269") and `Incident ID` as an int row identity. These views are useful for filtering and aggregating data by a specific incident.
+
+## Available Tools
+
+### 1. `avl_unit_movement_start`
+Determine when each apparatus began moving (transitioned from Speed=0 to Speed>0) in response to a specific incident.
+
+**Use cases:**
+- "At what time did FK174 leave the station for incident 2871690?"
+- "When did units begin moving on this call?"
+- "Show the departure time for all responding units"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `incidentId` (required): Incident ID (numeric, or string like "2871690-FK" — suffix is stripped automatically)
+- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174", "L5FK")
+
+**Output:** One row per unit showing first movement timestamp, speed, heading, location, and coordinates
+
+**Example query result:**
+```
+unit | first_movement_time     | Speed | Heading | Location
+-----|-------------------------|-------|---------|------------------
+FK174| 2026-06-02T21:18:01.103Z| 10    | 94      | BOYD MILL AVE\...
+```
+
+---
+
+### 2. `avl_unit_track`
+Retrieve the complete breadcrumb trail (all GPS pings) for one or more units on an incident, sorted chronologically.
+
+**Use cases:**
+- "Show me the route FK174 took responding to incident 2871690"
+- "Replay the movement of all units on this call"
+- "What was the path from station to scene?"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `incidentId` (required): Incident ID (numeric, or string like "2871690-FK")
+- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174"). Omit to show all units.
+- `limit` (optional): Maximum number of breadcrumb records to return (default: 500, max: 5000)
+
+**Output:** All AVL rows for the incident in time order — timestamp, unit, speed, heading, location, lat/lon, agency, jurisdiction
+
+---
+
+### 3. `avl_incident_track`
+Retrieve the complete breadcrumb trail for one or more units on a specific incident using the incident-aware views. Similar to `avl_unit_track`, but optimized for the incident views which link apparatus directly to incidents via incident number.
+
+**Use cases:**
+- "Show the route of all fire units on incident 2605128269"
+- "Get all breadcrumbs for police units responding to this incident"
+- "Analyze unit movements for this specific call"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `incidentNumber` (required): Incident Number in varchar format (e.g., "2605128269" — do not parse as integer)
+- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174"). Omit to show all units.
+- `limit` (optional): Maximum number of breadcrumb records to return (default: 500, max: 5000)
+
+**Output:** All AVL rows for the incident in time order — timestamp, unit, incident number, incident ID, speed, heading, location, lat/lon, agency, jurisdiction
+
+---
+
+### 4. `avl_incident_response_time`
+Calculate response time metrics for each unit on a specific incident using AVL data. Computes first breadcrumb, first movement, last breadcrumb (on-scene proxy), peak speed, and elapsed times.
+
+**Use cases:**
+- "What were the response times for units on incident 2605128269?"
+- "Show first movement (departure) and last breadcrumb (arrival) for each unit"
+- "Which units took the longest to begin moving (dispatch lag)?"
+- "Show per-unit response metrics for this incident"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `incidentNumber` (required): Incident Number in varchar format (e.g., "2605128269")
+- `unit` (optional): Filter to a specific vehicle name. Omit to show all units.
+
+**Output:** One row per unit showing:
+- `first_breadcrumb` — earliest timestamp (tracking started / dispatch proxy)
+- `first_movement` — earliest timestamp where Speed > 0 (departure / enroute proxy)
+- `last_breadcrumb` — latest timestamp (on-scene proxy)
+- `peak_speed_mph` — maximum speed recorded
+- `total_breadcrumbs` — count of GPS pings for the unit
+- `elapsed_tracking_sec` — seconds from first to last breadcrumb (total response duration)
+- `time_to_move_sec` — seconds from first breadcrumb to first movement (dispatch lag / reaction time)
+
+**Example result:**
+```
+unit | first_breadcrumb            | first_movement              | last_breadcrumb             | peak_speed_mph | time_to_move_sec
+-----|-----------------------------|-----------------------------|-----------------------------|-----------|-----------------
+FK174| 2026-05-30T15:17:08.000Z    | 2026-05-30T15:18:01.000Z    | 2026-05-30T15:22:45.000Z    | 45        | 53
+E2FK | 2026-05-30T15:17:14.000Z    | 2026-05-30T15:17:55.000Z    | 2026-05-30T15:23:10.000Z    | 38        | 41
+```
+
+**Interpretation:**
+- `time_to_move_sec` ≈ dispatch lag (time from first tracking to departure)
+- `elapsed_tracking_sec` ≈ total response duration
+- `last_breadcrumb - first_movement` ≈ time on route / en route
+
+---
+
+### 5. `avl_query`
+Execute custom SQL SELECT queries for ad-hoc analysis. Specify the jurisdiction to query the appropriate view.
+
+**Use cases:**
+- "How many Franklin FD apparatus were on incident 2871690 at 21:18?"
+- "Show the average speed of police units on this call"
+- "Which fire units traveled the fastest?"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `sql` (required): SELECT query using `{{VIEW}}` placeholder for the view name (SELECT-only; no INSERT/UPDATE/DELETE)
+- `limit` (optional): Max rows to return (default: 500, max: 10000)
+
+**Note:** Use `{{VIEW}}` as a placeholder in your SQL; it will be replaced with `vw_AVL_FFD` or `vw_AVL_FPD` based on jurisdiction.
+
+**Incident views:** To query the incident-aware views, set `useIncidentView: true` in the request. This will substitute `{{VIEW}}` with `vw_AVL_FFD_Incident` or `vw_AVL_FPD_Incident`, which include `Incident Number` (varchar) and `Incident ID` (int) columns.
+
+---
+
+### 6. `render_breadcrumb_report`
+Generate and publish a professional HTML report combining AVL breadcrumb data with CAD and NERIS incident information. The tool renders a responsive single-page HTML document using the Franklin FD breadcrumb report template, automatically saves it to a public server, and returns a shareable URL. Reports are automatically deleted after 7 days.
+
+**Use cases:**
+- "Create a breadcrumb report for incident 2871690 combining AVL, CAD, and NERIS data"
+- "Generate a timeline visualization of unit responses and share with the team"
+- "Build an incident report to send to stakeholders via a public link"
+
+**Parameters:**
+- `incidentNumber` (required): CAD incident number (e.g., "2871690")
+- `incidentType` (required): Incident type classification (e.g., "Structure Fire · Cooking/Appliance")
+- `incidentAddress` (required): Street address where incident occurred
+- `incidentDate` (required): Date of incident (e.g., "Jun 1, 2026")
+- `statUnits` (required): Total number of units dispatched
+- `statOnscene` (required): Count of units on-scene. Tool auto-converts: integer count (e.g., "3"), comma-separated unit list (e.g., "D6FK, E41FK, L3FK"), or single unit (e.g., "D6FK" → treated as 1)
+- `statFirstArrival` (required): Time to first unit arrival in MM:SS format
+- `statDuration` (required): Total incident duration in MM:SS format
+- `timelineEvents` (required): JSON array of timeline events (see format below)
+- `totalBreadcrumbs` (required): Count of AVL breadcrumb records
+- `totalApparatus` (required): Count of unique apparatus that responded
+- **NERIS fields (optional)** — if `nerisIncidentNumber` is omitted or empty, a simplified template without the NERIS section is used. Include all NERIS fields if data is available:
+  - `nerisIncidentNumber`: NERIS/ESO incident number (e.g., "26-0004966") — presence determines template selection
+  - `nerisStatus`: NERIS submission status (e.g., "Locked · Submitted")
+  - `nerisOnsetTime`: NERIS onset timestamp (HH:MM:SS)
+  - `nerisTypeFriendly`: Human-readable NERIS incident type
+  - `nerisUnits`: Comma-separated list of units from NERIS
+  - `nerisDispatchCode`, `nerisDispatched`, `nerisTurnout`, `nerisEnroute`, `nerisTravel`, `nerisOnscene`, `nerisOnsceneDur`, `nerisResponse`, `nerisCallArrival`, `nerisCleared`: Timing and detail fields
+- Optional incident fields: `badge`, `unitId`
+
+**Timeline Event Format:**
+Each event in the `timelineEvents` JSON array should follow this structure:
+```json
+{
+  "time": "HH:MM:SS",
+  "type": "dot-cad|dot-neris|dot-depart|dot-arrive|dot-staged|dot-ems",
+  "title": "Event title text",
+  "desc": "Descriptive details",
+  "section": "Dispatch|Units rolling|On scene|Released / staged|Incident closed",
+  "isSmall": false,
+  "isDim": false
+}
+```
+
+**Dot types:**
+- `dot-cad` — Blue; CAD system events (call received, unit assigned, closed)
+- `dot-neris` — Purple; NERIS RMS events (onset recorded, classification)
+- `dot-depart` — Green; Apparatus departing station
+- `dot-arrive` — Red; Units confirmed on scene
+- `dot-staged` — Gray; Units released, staged, or turned around
+- `dot-ems` — Amber; EMS units
+
+**Output:** Generates and publishes HTML document to a public server. Returns a shareable HTTPS URL (e.g., `https://mcp.franklintn.gov/cad-reports/breadcrumb-2871690.html`) that can be accessed by anyone without authentication. 
+
+⚠️ **Important:** The report is NOT displayed in this chat. Instead, **click the returned URL** to open the report in your browser. Reports are single-page responsive HTML that display in any browser. Report is automatically deleted 7 days after generation.
+
+Share the URL with team members, stakeholders, or anyone else who needs to view the report—no authentication required.
+
+**Example:**
+```json
+{
+  "incidentNumber": "2871690",
+  "incidentType": "Structure Fire · Cooking/Appliance",
+  "incidentAddress": "1229 Limerick Ln, Franklin TN",
+  "incidentDate": "Jun 2, 2026",
+  "statUnits": "7",
+  "statOnscene": "4",
+  "statFirstArrival": "3:42",
+  "statDuration": "28:15",
+  "nerisIncidentNumber": "26-0004966",
+  "nerisStatus": "Locked · Submitted",
+  "nerisOnsetTime": "21:18:01",
+  "nerisTypeFriendly": "Confined Cooking/Appliance Fire",
+  "nerisUnits": "C5FK, L5FK, R5FK, E5FK, LT5",
+  "timelineEvents": "[{\"time\": \"21:18:01\", \"type\": \"dot-cad\", \"section\": \"Dispatch\", \"title\": \"Call received\", \"desc\": \"9-1-1 dispatch initiated\"}, ...]",
+  "totalBreadcrumbs": "847",
+  "totalApparatus": "7",
+  "outputFile": "/tmp/breadcrumb_2871690.html"
+}
+```
+
+---
+
+## Key Concepts
+
+### Speed and Movement
+
+The `Speed` column represents velocity in mph:
+- **0 = stationary** (unit at station, stopped, or idle)
+- **Positive = moving** (en route, traveling)
+
+A speed transition from 0 to positive indicates the apparatus began moving (departed station, left a stop). Use `avl_unit_movement_start` to find this exact moment.
+
+**Example speed sequence:**
+```
+21:17:08 — Speed: 0   (stationary at station)
+21:17:19 — Speed: 0   (stationary at station)
+21:17:29 — Speed: 0   (stationary at station)
+21:18:01 — Speed: 10  ← First movement (DEPARTURE)
+21:18:11 — Speed: 9   (en route, slowing for turn)
+21:18:21 — Speed: 15  (accelerating)
+```
+
+### Unit Identification
+
+Apparatus are identified by the `[Vehicle Name]` column (e.g., "FK174", "L5FK"). This matches the radio identifier used in dispatch communications and CAD records.
+
+### Linking to CAD
+
+The `[Incident Number]` column in AVL is populated when a unit is assigned to a CAD call. This column directly corresponds to the CAD Incident Number and enables joining AVL breadcrumbs to CAD incident data. When the unit is not assigned to a call, `[Incident Number]` is NULL.
+
+**For CAD joining:**
+- AVL `[Incident Number]` is int (e.g., 2871690)
+- CAD `Incident Number` is varchar (e.g., "2871690")
+- Cast or parse as needed: `CAST(avl.[Incident Number] AS VARCHAR)` or parse CAD to int
+
+### Timestamps
+
+All timestamps in AVL are in **local time (US/Central)**, with no timezone offset applied. Breadcrumbs fire approximately every 10 seconds while the unit is active.
+
+---
+
+## Example Workflows
+
+### When Did Unit Leave Station?
+
+```
+Tool: avl_unit_movement_start
+Parameters: incidentId="2871690", unit="FK174"
+Expected result: first_movement_time = 2026-06-02T21:18:01, Speed=10
+Interpretation: FK174 departed station at 21:18:01 UTC (local time)
+```
+
+### Replay Full Route
+
+```
+Tool: avl_unit_track
+Parameters: incidentId="2871690", unit="FK174"
+Result: 50+ breadcrumbs from 21:17:08 (station) through 21:22:45 (arrival)
+Interpretation: Visualize the unit's path from station to scene; identify route taken, time spent traveling
+```
+
+### Units on Scene at Specific Time
+
+```
+Tool: avl_query
+SQL: SELECT DISTINCT [Vehicle Name], Location, Speed FROM vw_AVL_All WHERE [Incident Number] = 2871690 AND [Date Time] BETWEEN '2026-06-02T21:22:00' AND '2026-06-02T21:23:00'
+Result: Units present at scene during that minute
+Interpretation: Identify which apparatus were on scene at a given time
+```
+
+### Compare Unit Speeds
+
+```
+Tool: avl_query
+SQL: SELECT [Vehicle Name], AVG(Speed) AS avg_speed, MAX(Speed) AS max_speed FROM vw_AVL_All WHERE [Incident Number] = 2871690 AND Speed > 0 GROUP BY [Vehicle Name] ORDER BY avg_speed DESC
+Result: Average and peak speeds for each unit
+Interpretation: Identify which units traveled fastest; assess response patterns
+```
+
+---
+
+## Context for Claude
+
+When analyzing AVL data:
+
+1. **Always specify incident ID** — AVL data spans years; constrain queries to specific incidents
+2. **Use `avl_unit_movement_start` for response timing** — First movement (Speed 0→positive) directly indicates when units left station
+3. **Use `avl_unit_track` or `avl_incident_track` for route analysis** — Full breadcrumb trail enables visualization and bottleneck identification; choose incident-aware tools when working with specific incidents
+4. **Use `avl_incident_response_time` for response metrics** — Compute per-unit dispatch lag, first movement, and arrival times
+5. **Use `avl_query` for custom analysis** — When a pre-built tool doesn't fit, write a targeted SELECT; add `useIncidentView: true` to query incident views
+6. **Speed values are mph** — Interpret 0 as stationary, positive values as actual velocity
+7. **Vehicle Name is canonical unit ID** — Use for filtering and identification
+8. **Breadcrumbs fire ~every 10 seconds** — Expect 6 pings per minute for active units
+9. **Timestamps are local time** — No UTC offset; times are US/Central
+10. **No write access** — All tools are SELECT-only; AVL data is read-only for analysis
+11. **Two incident number formats** — Base views use int; incident views use varchar (10-digit) — do not parse as integer in incident view tools
+12. **Link to CAD via incident number** — Join AVL `[Incident Number]` to CAD `Incident Number` when correlating systems
+13. **Use CAD activity log for dispatch events** — When building breadcrumb reports, use CAD skill's `cad_incident_activity_log` to get status change timeline (Disp, Enrt, On Scene); merge with AVL breadcrumbs for complete event sequence
+14. **Breadcrumb reports are published, not displayed** — `render_breadcrumb_report` returns a public HTTPS URL; reports do NOT appear in this chat. Tell the user to click the returned link to view the report in their browser
+
+---
+
+## Typical Workflows
+
+### Response Time Analysis
+
+1. Run `avl_unit_movement_start` to find when each unit began moving
+2. Compare against CAD `First Unit Assigned Time` to measure delay (assignment → departure)
+3. Identify units with long delays and investigate causes
+
+### Route Optimization
+
+1. Run `avl_unit_track` on a high-frequency incident type
+2. Analyze routes taken by different units
+3. Identify longer/shorter paths; recommend optimal station positioning
+
+### Unit Performance Profiling
+
+1. Run `avl_query` to aggregate speed data by unit across multiple incidents
+2. Compare average response speeds, acceleration patterns
+3. Identify units with performance outliers (too slow/too fast)
+
+### Incident Reconstruction
+
+1. Run `avl_unit_track` for all units on an incident
+2. Build minute-by-minute timeline of unit positions and movements
+3. Support after-action review and training
+
+### Building Complete Breadcrumb Reports (AVL + CAD Timeline)
+
+1. Start with an incident number (e.g., from CAD search results)
+2. Call CAD skill's `cad_incident_activity_log` to get all dispatch events (Disp, Enrt, On Scene, etc.)
+3. Call `avl_incident_track` with the same incident number to get GPS breadcrumbs
+4. Merge both datasets into a unified `timelineEvents` array:
+   - Map CAD activity log entries to breadcrumb dot types:
+     - `Disp` → `dot-cad` (dispatched)
+     - `Enrt` → `dot-depart` (en route)
+     - `On Scene` → `dot-arrive` (arrived on scene)
+     - `Staged` → `dot-staged` (unit staged)
+     - `Pt Contact` → `dot-ems` (patient contact)
+     - `Available` → `dot-cad` with `isDim: true` (unit cleared)
+   - Include AVL breadcrumb positions (optionally selected for key timestamps like first movement, arrival)
+   - Sort combined array by `datetime` ascending
+5. Call `render_breadcrumb_report` with the merged `timelineEvents` array
+6. **Result:** Complete narrative with both CAD dispatch events and unit movement traces
+
+**Key:** The `Incident ID` returned by `cad_incident_activity_log` links directly to incident views used by AVL tools, enabling seamless integration.
+
+---
+
+## Column Reference
+
+When using `avl_query`, these columns are available:
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `[Date / Time]` | datetime | **Use for time filtering** |
+| `[Vehicle Name]` | varchar | **Use for unit filtering** — canonical unit identifier (e.g., "FK174", "L3FK") |
+| `Speed` | smallint | Velocity in mph (0 = stationary, positive = moving) |
+| `Heading` | varchar | Compass direction in degrees (e.g., "94", "357") |
+| `Location` | varchar | Street intersection or landmark at time of ping |
+| `Latitude` | float | GPS coordinate |
+| `Longitude` | float | GPS coordinate |
+| `[Incident Number]` | int | **Use for incident filtering and CAD joining** — present when unit is assigned to a call, NULL otherwise |
+| `[Incident ID]` | int | Unique row identifier — available in base views and incident views |
+| `[Radio Name]` | varchar | Radio identifier (e.g., "427FK", "L3FK") |
+| `[Radio Code]` | varchar | Radio code designation |
+| `Agency` | varchar | LAW, FIRE, EMA, etc. |
+| `Jurisdiction` | varchar | FKPD, Franklin FD, Williamson Fire Rescue, etc. |
+
+---
+
+## Incident-Specific Views
+
+**`vw_AVL_FFD_Incident` (Franklin FD) and `vw_AVL_FPD_Incident` (Franklin Police)**
+
+These views pre-filter apparatus breadcrumbs by incident and include the same 13 columns as the base views, with an additional focus on incident number as a varchar:
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `[Incident ID]` | int | Row identity |
+| `[Date / Time]` | datetime | Breadcrumb timestamp |
+| `[Vehicle Name]` | varchar | Apparatus identifier (e.g., "FK174", "E2FK") |
+| `[Incident Number]` | varchar | **10-digit format** (e.g., "2605128269") — different from base view's int |
+| Speed, Heading, Location, Lat/Lon, Agency, Jurisdiction | — | Same as base views |
+
+**Use incident views when:**
+- Working with a specific incident and want pre-filtered breadcrumbs
+- Building incident-level aggregations (response times, unit counts)
+- Analyzing all apparatus responding to an incident at once
+
+**Tools that use incident views:**
+- `avl_incident_track` — breadcrumb replay by incident
+- `avl_incident_response_time` — per-unit response metrics
+- `avl_query` with `useIncidentView: true` — custom incident analysis
+
+**Important:** Incident Number in these views is **varchar**, not int. Do not parse as integer. Pass the full string value (e.g., "2605128269") to tools.
+
+---
+
+## Notes
+
+- AVL data is continuously recorded as long as units are assigned to incidents
+- Breadcrumbs fire approximately every 10 seconds per active unit
+- Speed values are mph; 0 = stationary, positive integers = actual velocity
+- First movement = first record where Speed > 0 per unit (use `avl_unit_movement_start` for this)
+- All timestamps are in local time (US/Central) — no timezone offset applied
+- `[Incident Number]` is int; CAD `Incident Number` is varchar — cast as needed when joining
+- Query results default to 500 rows; increase `limit` parameter as needed (max 5000 for `avl_unit_track`, max 10000 for `avl_query`)
+- No write access — all tools are SELECT-only for analysis

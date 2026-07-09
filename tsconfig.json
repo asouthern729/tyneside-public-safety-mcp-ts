@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "node16",
+    "lib": ["ES2020"],
+    "outDir": "./dist",
+    "rootDir": "./",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "moduleResolution": "node16",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/routes": ["./src/routes"],
+      "@/tools": ["./src/tools"]
+    }
+  },
+  "include": ["app.ts", "tools/**/*.ts", "routes/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

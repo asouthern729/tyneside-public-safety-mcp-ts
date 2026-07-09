@@ -1,0 +1,37 @@
+{
+  "name": "publicsafety-mcp-server-ts",
+  "version": "1.0.0",
+  "main": "app.js",
+  "scripts": {
+    "build": "tsc && tsc-alias",
+    "dev": "nodemon --exec tsx app.ts",
+    "start": "npx tsx dist/app.js --port 7001",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "deploy": "rsync -av --delete dist/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/dist/ && rsync -av package.json package-lock.json andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/ && rsync -av config/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/src/config/ && ssh andrew@cofasv30 'pm2 restart publicsafety-mcp-server'"
+  },
+  "keywords": [],
+  "author": "IS Development",
+  "license": "ISC",
+  "description": "MCP server for Public Safety",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.1",
+    "express": "^5.2.1",
+    "jimp": "^1.6.1",
+    "leaflet": "^1.9.4",
+    "puppeteer": "^25.0.4",
+    "tedious": "^19.2.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.5.2",
+    "@types/tedious": "^4.0.14",
+    "nodemon": "^3.1.14",
+    "tsc-alias": "^1.8.16",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2"
+  }
+}
