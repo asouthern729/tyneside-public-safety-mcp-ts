@@ -1,32 +1,5 @@
-import { executeQuery } from "../mssql/connection"
 import { z } from "zod"
-
-let cachedProblemTypes: string[] | null = null
-let cacheTimestamp: number = 0
-const CACHE_TTL = 6 * 60 * 60 * 1000 // 6 hours in milliseconds
-
-const getProblemTypes = async (): Promise<string[]> => {
-  const now = Date.now()
-  if (cachedProblemTypes && now - cacheTimestamp < CACHE_TTL) {
-    return cachedProblemTypes
-  }
-
-  try {
-    const results = await executeQuery(`
-      SELECT DISTINCT [Problem]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Problem] IS NOT NULL AND [Problem] != ''
-      ORDER BY [Problem] ASC
-    `)
-
-    cachedProblemTypes = results.map((row) => row["Problem"]).filter(Boolean)
-    cacheTimestamp = now
-    return cachedProblemTypes
-  } catch (error) {
-    console.error("Error fetching problem types:", error)
-    throw error
-  }
-}
+import { getProblemTypes } from "./cachedLookups"
 
 export const listProblemTypesTool = {
   name: "list_problem_types",
