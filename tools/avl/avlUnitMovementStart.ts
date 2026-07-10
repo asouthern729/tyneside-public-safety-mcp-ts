@@ -40,18 +40,18 @@ export const avlUnitMovementStartTool = {
         }
       }
 
-      // Fuzzy match unit name if provided
-      let matchedUnit: string | null = null
+      // Fuzzy match unit name if provided. Unit call signs are distinct entities
+      // (not subcategories), so pin to the single best match, not all qualifying ones.
       let unitMatchInfo = ""
       let unitFilter = ""
 
       if (unit) {
         const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
-        matchedUnit = unitMatch.matched
+        const bestMatch = unitMatch.matches[0]
 
-        if (matchedUnit) {
-          unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ matchedUnit }" (confidence: ${ (unitMatch.score * 100).toFixed(0) }%)\n`
-          unitFilter = `AND [Vehicle Name] = '${ matchedUnit.replace(/'/g, "''") }'`
+        if (bestMatch) {
+          unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ bestMatch.value }" (confidence: ${ (bestMatch.score * 100).toFixed(0) }%)\n`
+          unitFilter = `AND [Vehicle Name] = '${ bestMatch.value.replace(/'/g, "''") }'`
         } else {
           // Fallback to exact match if fuzzy fails
           unitFilter = `AND [Vehicle Name] = '${ unit.replace(/'/g, "''") }'`

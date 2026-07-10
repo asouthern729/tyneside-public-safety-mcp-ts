@@ -1,16 +1,21 @@
 import { executeQuery } from "../mssql/connection"
-import { findBestFuzzyMatch, findFuzzyMatches } from "../../utils/fuzzyMatch"
+import { resolveFuzzyMatch, FuzzyMatchResult } from "../../utils/fuzzyMatch"
 
-let cachedUnitsByJurisdiction: Record<string, string[]> = {}
-let cacheTimestamp: number = 0
+export type { FuzzyMatchResult }
+
+const cachedUnitsByJurisdiction: Record<string, string[]> = {}
+// Keyed by jurisdiction, not shared, so refreshing one jurisdiction's cache
+// doesn't reset the staleness clock for the other.
+const cacheTimestampByJurisdiction: Record<string, number> = {}
 const CACHE_TTL = 6 * 60 * 60 * 1000 // 6 hours in milliseconds
 
 /**
  * Get all unit names for a specific jurisdiction from cache or database.
- * Maintains a 6-hour cache to minimize queries.
+ * Maintains a 6-hour cache per jurisdiction to minimize queries.
  */
 export const getUnits = async (jurisdiction: "Franklin FD" | "FKPD"): Promise<string[]> => {
   const now = Date.now()
+  const cacheTimestamp = cacheTimestampByJurisdiction[jurisdiction] ?? 0
   if (cachedUnitsByJurisdiction[jurisdiction] && now - cacheTimestamp < CACHE_TTL) {
     return cachedUnitsByJurisdiction[jurisdiction]
   }
@@ -35,7 +40,7 @@ export const getUnits = async (jurisdiction: "Franklin FD" | "FKPD"): Promise<st
 
     const units = results.map((row) => row["Vehicle Name"]).filter(Boolean)
     cachedUnitsByJurisdiction[jurisdiction] = units
-    cacheTimestamp = now
+    cacheTimestampByJurisdiction[jurisdiction] = now
     return units
   } catch (error) {
     console.error(`Error fetching units for ${jurisdiction}:`, error)
@@ -78,36 +83,19 @@ export const getUnitsByType = async (jurisdiction: "Franklin FD" | "FKPD"): Prom
 }
 
 /**
- * Find the best fuzzy match for a user input unit name.
- * Returns the matched unit name (in exact DB format) or null.
+ * Find fuzzy-matching unit names for a user input, in exact DB format.
+ * Unit call signs are distinct/mutually-exclusive entities (not subcategories of
+ * one concept), so callers should generally use only `matches[0]` (the single
+ * best match) rather than filtering on every qualifying value.
  */
 export const fuzzyMatchUnit = async (
   userInput: string,
   jurisdiction: "Franklin FD" | "FKPD",
   threshold: number = 0.65
-): Promise<{ matched: string | null; score: number; candidates: Array<{ unit: string; score: number }> }> => {
+): Promise<FuzzyMatchResult> => {
   try {
     const allUnits = await getUnits(jurisdiction)
-
-    // Try exact match first (case-insensitive)
-    const exactMatch = allUnits.find((u) => u.toLowerCase() === userInput.toLowerCase())
-    if (exactMatch) {
-      return { matched: exactMatch, score: 1.0, candidates: [] }
-    }
-
-    // Try fuzzy match
-    const best = findBestFuzzyMatch(userInput, allUnits, threshold)
-
-    // Also get top 3 candidates for diagnostics
-    const topCandidates = findFuzzyMatches(userInput, allUnits, threshold * 0.9)
-      .slice(0, 3)
-      .map((item) => ({ unit: item.candidate, score: parseFloat(item.score.toFixed(2)) }))
-
-    return {
-      matched: best.match,
-      score: parseFloat(best.score.toFixed(2)),
-      candidates: topCandidates,
-    }
+    return resolveFuzzyMatch(userInput, allUnits, threshold)
   } catch (error) {
     console.error("Error in fuzzyMatchUnit:", error)
     throw error

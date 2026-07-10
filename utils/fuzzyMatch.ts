@@ -157,3 +157,34 @@ export const findFuzzyMatches = (
 export const substringMatch = (userInput: string, candidate: string): boolean => {
   return candidate.toLowerCase().includes(userInput.toLowerCase())
 }
+
+export interface FuzzyMatchResult {
+  // All values scoring at or above the threshold, best first. A single generic
+  // term (e.g. "structure fire") can legitimately match several DB values
+  // (Structure Fire Commercial, Structure Fire Chimney, ...) — callers should
+  // decide whether to filter on all of `matches` or just matches[0] depending
+  // on whether the candidates are subcategories of one concept (match all) or
+  // distinct/mutually-exclusive entities like jurisdictions or unit call signs
+  // (match only the best one).
+  matches: Array<{ value: string; score: number }>
+  usedFallback: boolean
+}
+
+/**
+ * Shared exact-match-then-fuzzy resolution used by every lookup (incident type,
+ * problem, jurisdiction, unit name, ...): try an exact case-insensitive match
+ * first, then fall back to fuzzy matches clearing the threshold.
+ */
+export const resolveFuzzyMatch = (userInput: string, candidates: string[], threshold: number): FuzzyMatchResult => {
+  const exactMatch = candidates.find((c) => c.toLowerCase() === userInput.toLowerCase())
+  if (exactMatch) {
+    return { matches: [{ value: exactMatch, score: 1.0 }], usedFallback: false }
+  }
+
+  const qualifying = findFuzzyMatches(userInput, candidates, threshold).map((item) => ({
+    value: item.candidate,
+    score: parseFloat(item.score.toFixed(2)),
+  }))
+
+  return { matches: qualifying, usedFallback: qualifying.length === 0 }
+}
