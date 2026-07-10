@@ -1,13 +1,14 @@
 import { executeQuery } from "../mssql/connection"
+import { fuzzyMatchUnit } from "../avl-lookup/unitMatcher"
 import { z } from "zod"
 
 export const avlUnitTrackTool = {
   name: "avl_unit_track",
-  description: "Retrieve the complete breadcrumb trail (all AVL GPS pings) for one or more units on an incident, sorted by time. Useful for replaying unit movement and computing travel elapsed time.",
+  description: "Retrieve the complete breadcrumb trail (all AVL GPS pings) for one or more units on an incident with fuzzy unit name matching. Accepts natural language input like 'ladder 5' or 'truck 2' — automatically matches to correct unit IDs. Sorted by time. Useful for replaying unit movement and computing travel elapsed time.",
   inputSchema: z.object({
     jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
     incidentId: z.string().describe("Incident ID (numeric portion, or full string with suffix like '2871690-FK' — will parse to integer)"),
-    unit: z.string().optional().describe("Filter to a specific vehicle/unit name (e.g., 'FK174', 'L5FK'). Omit to show all units."),
+    unit: z.string().optional().describe("Filter to a specific unit with fuzzy matching (e.g., 'ladder 5', 'truck 2', 'E2', 'L5FK'). Omit to show all units."),
     limit: z.number().optional().describe("Maximum number of breadcrumb records to return (default: 500, max: 5000)"),
   }),
   handler: (async ({
@@ -51,7 +52,25 @@ export const avlUnitTrackTool = {
       }
 
       const maxLimit = Math.min(Math.max(limit, 1), 5000)
-      const unitFilter = unit ? `AND [Vehicle Name] = '${unit.replace(/'/g, "''")}'` : ""
+
+      // Fuzzy match unit name if provided. Unit call signs are distinct entities
+      // (not subcategories), so pin to the single best match, not all qualifying ones.
+      let unitMatchInfo = ""
+      let unitFilter = ""
+
+      if (unit) {
+        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
+        const bestMatch = unitMatch.matches[0]
+
+        if (bestMatch) {
+          unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ bestMatch.value }" (confidence: ${ (bestMatch.score * 100).toFixed(0) }%)\n`
+          unitFilter = `AND [Vehicle Name] = '${ bestMatch.value.replace(/'/g, "''") }'`
+        } else {
+          // Fallback to exact match if fuzzy fails
+          unitFilter = `AND [Vehicle Name] = '${ unit.replace(/'/g, "''") }'`
+          unitMatchInfo = `\nUnit: No fuzzy match found for "${ unit }", using exact match attempt.\n`
+        }
+      }
 
       const results = await executeQuery(
         `
@@ -79,7 +98,7 @@ export const avlUnitTrackTool = {
           content: [
             {
               type: "text" as const,
-              text: `No AVL records found for incident ${parsedId}${unit ? ` unit ${unit}` : ""}.`,
+              text: `No AVL records found for incident ${parsedId}${unit ? ` unit ${unit}` : ""}.${unitMatchInfo}`,
             },
           ],
         }
@@ -89,7 +108,7 @@ export const avlUnitTrackTool = {
         content: [
           {
             type: "text" as const,
-            text: `Unit Breadcrumb Trail — Incident ${parsedId}${unit ? ` Unit ${unit}` : ""}\nRecords: ${results.length}\n\n${formatResults(results)}`,
+            text: `Unit Breadcrumb Trail — Incident ${parsedId}${unit ? ` Unit ${unit}` : ""}\nRecords: ${results.length}${unitMatchInfo}\n${formatResults(results)}`,
           },
         ],
       }

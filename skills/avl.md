@@ -17,6 +17,8 @@ tools:
   - avl_incident_response_time
   - avl_query
   - render_breadcrumb_report
+  - list_units
+  - list_units_by_type
 ---
 
 # AVL Operations Skill
@@ -54,7 +56,7 @@ Determine when each apparatus began moving (transitioned from Speed=0 to Speed>0
 **Parameters:**
 - `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
 - `incidentId` (required): Incident ID (numeric, or string like "2871690-FK" — suffix is stripped automatically)
-- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174", "L5FK")
+- `unit` (optional): Filter to a specific unit with fuzzy matching (e.g., "ladder 5", "engine 2", "FK174", "L5FK")
 
 **Output:** One row per unit showing first movement timestamp, speed, heading, location, and coordinates
 
@@ -78,7 +80,7 @@ Retrieve the complete breadcrumb trail (all GPS pings) for one or more units on 
 **Parameters:**
 - `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
 - `incidentId` (required): Incident ID (numeric, or string like "2871690-FK")
-- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174"). Omit to show all units.
+- `unit` (optional): Filter to a specific unit with fuzzy matching (e.g., "ladder 5", "engine 2", "FK174"). Omit to show all units.
 - `limit` (optional): Maximum number of breadcrumb records to return (default: 500, max: 5000)
 
 **Output:** All AVL rows for the incident in time order — timestamp, unit, speed, heading, location, lat/lon, agency, jurisdiction
@@ -96,7 +98,7 @@ Retrieve the complete breadcrumb trail for one or more units on a specific incid
 **Parameters:**
 - `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
 - `incidentNumber` (required): Incident Number in varchar format (e.g., "2605128269" — do not parse as integer)
-- `unit` (optional): Filter to a specific vehicle name (e.g., "FK174"). Omit to show all units.
+- `unit` (optional): Filter to a specific unit with fuzzy matching (e.g., "ladder 5", "engine 2", "FK174"). Omit to show all units.
 - `limit` (optional): Maximum number of breadcrumb records to return (default: 500, max: 5000)
 
 **Output:** All AVL rows for the incident in time order — timestamp, unit, incident number, incident ID, speed, heading, location, lat/lon, agency, jurisdiction
@@ -115,7 +117,7 @@ Calculate response time metrics for each unit on a specific incident using AVL d
 **Parameters:**
 - `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
 - `incidentNumber` (required): Incident Number in varchar format (e.g., "2605128269")
-- `unit` (optional): Filter to a specific vehicle name. Omit to show all units.
+- `unit` (optional): Filter to a specific vehicle name — **exact match only** (unlike `avl_unit_track`/`avl_incident_track`/`avl_unit_movement_start`, this tool does not fuzzy-match). Use `list_units` to get the exact call sign first if unsure.
 
 **Output:** One row per unit showing:
 - `first_breadcrumb` — earliest timestamp (tracking started / dispatch proxy)
@@ -160,7 +162,36 @@ Execute custom SQL SELECT queries for ad-hoc analysis. Specify the jurisdiction 
 
 ---
 
-### 6. `render_breadcrumb_report`
+### 6. `list_units`
+List all distinct unit/vehicle names available in AVL data for a jurisdiction, grouped by inferred type (Engine, Truck, Ladder, Rescue, etc.). Use this to confirm exact call signs before filtering, or when fuzzy matching doesn't find what you expect.
+
+**Use cases:**
+- "What units exist for Franklin FD?"
+- "Confirm the exact unit ID before filtering"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+
+**Output:** Units grouped by type (inferred from the first letter of the call sign — E=Engine, T=Truck, L=Ladder, R=Rescue, M=Medic/Medical, A=Ambulance, C=Chief, B=Brush, W=Water, S=Support, otherwise "Other"). Cached server-side and refreshed every 6 hours, independently per jurisdiction.
+
+---
+
+### 7. `list_units_by_type`
+List units for a jurisdiction filtered to a single inferred type (Engine, Truck, Ladder, etc.).
+
+**Use cases:**
+- "What ladder trucks does Franklin FD have?"
+- "List all engines for FKPD"
+
+**Parameters:**
+- `jurisdiction` (required): "Franklin FD" (fire department) or "FKPD" (police department)
+- `type` (optional): Filter to a specific type (e.g., "Engine", "Ladder"). Omit to see all types.
+
+**Output:** Units for the requested type(s), same type inference as `list_units`.
+
+---
+
+### 8. `render_breadcrumb_report`
 Generate and publish a professional HTML report combining AVL breadcrumb data with CAD and NERIS incident information. The tool renders a responsive single-page HTML document using the Franklin FD breadcrumb report template, automatically saves it to a public server, and returns a shareable URL. Reports are automatically deleted after 7 days.
 
 **Use cases:**
@@ -266,6 +297,8 @@ A speed transition from 0 to positive indicates the apparatus began moving (depa
 
 Apparatus are identified by the `[Vehicle Name]` column (e.g., "FK174", "L5FK"). This matches the radio identifier used in dispatch communications and CAD records.
 
+**Fuzzy matching on `unit`:** `avl_unit_track`, `avl_incident_track`, and `avl_unit_movement_start` fuzzy-match the `unit` parameter against known call signs for the given jurisdiction — e.g. "ladder 5" or "engine 2" resolve to "L5FK"/"E2FK". The result header shows the match and confidence score (e.g. `Unit Fuzzy Match: "ladder 5" → "L5FK" (confidence: 82%)`). Only the single best-scoring unit is used (not every unit above the threshold), since call signs are distinct apparatus, not subcategories of one concept. `avl_incident_response_time` does **not** fuzzy-match `unit` — pass an exact call sign there, or confirm it with `list_units` first.
+
 ### Linking to CAD
 
 The `[Incident Number]` column in AVL is populated when a unit is assigned to a CAD call. This column directly corresponds to the CAD Incident Number and enables joining AVL breadcrumbs to CAD incident data. When the unit is not assigned to a call, `[Incident Number]` is NULL.
@@ -339,6 +372,7 @@ When analyzing AVL data:
 12. **Link to CAD via incident number** — Join AVL `[Incident Number]` to CAD `Incident Number` when correlating systems
 13. **Use CAD activity log for dispatch events** — When building breadcrumb reports, use CAD skill's `cad_incident_activity_log` to get status change timeline (Disp, Enrt, On Scene); merge with AVL breadcrumbs for complete event sequence
 14. **Breadcrumb reports are published, not displayed** — `render_breadcrumb_report` returns a public HTTPS URL; reports do NOT appear in this chat. Tell the user to click the returned link to view the report in their browser
+15. **`unit` is fuzzy-matched on most tools, but not all** — `avl_unit_track`, `avl_incident_track`, and `avl_unit_movement_start` fuzzy-match `unit` (e.g. "ladder 5" → "L5FK"); `avl_incident_response_time` requires an exact call sign. If unsure of a unit's exact ID, or a fuzzy match seems wrong, call `list_units` or `list_units_by_type` to confirm valid values for that jurisdiction.
 
 ---
 

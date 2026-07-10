@@ -5,6 +5,8 @@ export { getTablePreviewTool } from "./mssql/getTablePreview"
 
 export { listIncidentTypesTool, listProblemTypesTool, listJurisdictionsTool } from "./incident-lookup"
 
+export { listUnitsTool, listUnitsByTypeTool } from "./avl-lookup"
+
 export { listNerisIncidentsTool } from "./neris/listIncidents"
 export { getNerisIncidentTool } from "./neris/getIncident"
 
@@ -23,6 +25,8 @@ import {
   listIncidentTypesTool,
   listProblemTypesTool,
   listJurisdictionsTool,
+  listUnitsTool,
+  listUnitsByTypeTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
@@ -49,6 +53,8 @@ export default [
   listIncidentTypesTool,
   listProblemTypesTool,
   listJurisdictionsTool,
+  listUnitsTool,
+  listUnitsByTypeTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
