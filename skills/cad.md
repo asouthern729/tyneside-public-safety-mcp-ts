@@ -22,6 +22,9 @@ tools:
   - list_problem_types
   - list_jurisdictions
   - cad_neris_join
+  - cad_unit_capabilities
+  - cad_capability_units
+  - list_capabilities
 ---
 
 # CAD Operations Skill
@@ -287,6 +290,50 @@ Join CAD and NERIS incident data using timestamp-based matching, for **historica
 **⚠️ Not for recent or real-time incidents:** NERIS records are created *after the fact*, during fire department intake/reporting — they can lag dispatch by hours to days. With the default `includeUnmatched: false`, an incident that dispatched minutes or hours ago will not appear here even though it's a valid, active CAD incident. **For "recent," "today," "last 24 hours," or "most recent incident" queries, always use `cad_incident_search` first.** Reach for `cad_neris_join` only when the user explicitly wants NERIS-enriched fields (RMS narrative, submission status, etc.) or is analyzing a historical period where NERIS matching has had time to complete.
 
 **If this tool says "no NERIS-matched incidents" but mentions unmatched CAD incidents exist:** that is not a dead end — it means the CAD data is there but too recent to have a NERIS match. Immediately follow up with `cad_incident_search` (or retry with `includeUnmatched: true`) rather than reporting "no results" to the user.
+
+---
+
+### 12. `cad_unit_capabilities`
+Get all on-board capabilities for a specific unit, with fuzzy unit-name matching.
+
+**Use cases:**
+- "What capabilities does Engine 2 have onboard?"
+- "What equipment is on Ladder 5?"
+
+**Parameters:**
+- `jurisdiction` (required): `"Franklin FD"` or `"FKPD"`
+- `unit` (required): Unit name with fuzzy matching (e.g., `"engine 2"`, `"ladder 5"`, `"E2FK"`)
+
+**Data source:** `dbo.VehicleCapabilities_vw` — joined by unit name after resolving the unit via the same fuzzy matcher used by the AVL tools (`fuzzyMatchUnit`), so unit input is forgiving of natural-language phrasing and typos.
+
+---
+
+### 13. `cad_capability_units`
+Find all units equipped with a specific capability, with fuzzy capability matching. Grouped by jurisdiction.
+
+**Use cases:**
+- "Which units have rescue equipment?"
+- "Find units with ALS (Advanced Life Support) capability"
+- "What units can do backup?"
+
+**Parameters:**
+- `capability` (required): Capability name or code with fuzzy matching (e.g., `"rescue"`, `"backup"`, `"ALS"`)
+- `jurisdiction` (optional): Filter to `"Franklin FD"` or `"FKPD"`
+
+**Data source:** `dbo.VehicleCapabilities_vw`
+
+---
+
+### 14. `list_capabilities`
+List all distinct vehicle capabilities available on CAD units (cached, refreshed every 6 hours).
+
+**Use cases:**
+- "What capabilities exist that I can search by?"
+- Use before `cad_capability_units` to confirm valid capability codes/names.
+
+**Parameters:** None
+
+**Data source:** `dbo.VehicleCapabilities_vw`
 
 ---
 
