@@ -48,9 +48,13 @@ interface JoinedRecord {
   matched: boolean
 }
 
+// NERIS onset times can differ from CAD's First Unit Assigned Time by a second or two
+// due to independent rounding in each system, so exact-instant equality is too strict.
+const JOIN_TOLERANCE_SECONDS = 3
+
 export const cadNerisJoinTool = {
   name: "cad_neris_join",
-  description: "Join CAD and NERIS incident data using timestamp-based matching (First Unit Assigned Time = OnsetDate, truncated to seconds). Returns combined records with enrichment from both systems. For HISTORICAL analysis only — NERIS records are created after the fact (hours to days after dispatch), so recent/live incidents will be missing or excluded by default (includeUnmatched: false). For recent or real-time incident queries, use cad_incident_search instead.",
+  description: "Join CAD and NERIS incident data using timestamp-based matching (First Unit Assigned Time ≈ OnsetDate, matched to the same absolute instant within a few seconds' tolerance to account for independent rounding between systems). Returns combined records with enrichment from both systems. For HISTORICAL analysis only — NERIS records are created after the fact (hours to days after dispatch), so recent/live incidents will be missing or excluded by default (includeUnmatched: false). For recent or real-time incident queries, use cad_incident_search instead.",
   inputSchema: z.object({
     startDate: z.string().describe("Start date (YYYY-MM-DD format)"),
     endDate: z.string().describe("End date (YYYY-MM-DD format)"),
@@ -111,26 +115,31 @@ export const cadNerisJoinTool = {
 
       const nerisIncidents = nerisResponse.incidents || []
 
-      // Build map of NERIS incidents by truncated onset timestamp
-      const nerisMap = new Map<string, IncidentSummary[]>()
-      nerisIncidents.forEach((incident) => {
-        const truncatedTime = truncateToSeconds(incident.incidentOnset)
-        if (!nerisMap.has(truncatedTime)) {
-          nerisMap.set(truncatedTime, [])
-        }
-        nerisMap.get(truncatedTime)!.push(incident)
-      })
+      // Build sorted list of NERIS incidents by onset epoch second, for tolerance-based matching
+      const nerisWithEpoch = nerisIncidents
+        .map((incident) => ({ incident, epochSeconds: toEpochSeconds(incident.incidentOnset) }))
+        .filter((entry) => entry.epochSeconds !== null)
+        .sort((a, b) => (a.epochSeconds as number) - (b.epochSeconds as number))
 
       // Perform the join
       const joined: JoinedRecord[] = []
       const usedNerisIds = new Set<string>()
 
       cadResults.forEach((cadRecord) => {
-        const truncatedCadTime = truncateToSeconds(cadRecord.first_unit_assigned_time)
-        const matchingNeris = nerisMap.get(truncatedCadTime) || []
+        const cadEpoch = toEpochSeconds(cadRecord.first_unit_assigned_time)
+        const matchingNeris =
+          cadEpoch === null
+            ? []
+            : nerisWithEpoch
+                .filter((entry) => Math.abs((entry.epochSeconds as number) - cadEpoch) <= JOIN_TOLERANCE_SECONDS)
+                .sort(
+                  (a, b) =>
+                    Math.abs((a.epochSeconds as number) - cadEpoch) - Math.abs((b.epochSeconds as number) - cadEpoch)
+                )
+                .map((entry) => entry.incident)
 
         if (matchingNeris.length > 0) {
-          // Use first matching NERIS record
+          // Use closest matching NERIS record by onset time
           const nerisRecord = matchingNeris[0]
           usedNerisIds.add(nerisRecord.nerisId)
 
@@ -156,7 +165,7 @@ export const cadNerisJoinTool = {
             neris_types: (nerisRecord.incidentTypes || []).map((t) => t?.name || "").filter(Boolean).join(", "),
             neris_units: (nerisRecord.units || []).map((u) => u?.name || "").filter(Boolean).join(", "),
             neris_address: nerisRecord.streetAddress || "N/A",
-            join_key: truncatedCadTime,
+            join_key: cadEpoch === null ? "" : new Date(cadEpoch * 1000).toISOString(),
             matched: true,
           })
         } else if (includeUnmatched) {
@@ -182,7 +191,7 @@ export const cadNerisJoinTool = {
             neris_types: "",
             neris_units: "",
             neris_address: "",
-            join_key: truncatedCadTime,
+            join_key: cadEpoch === null ? "" : new Date(cadEpoch * 1000).toISOString(),
             matched: false,
           })
         }
@@ -237,12 +246,14 @@ export const cadNerisJoinTool = {
   }) as any,
 }
 
-// Truncate ISO 8601 timestamp to seconds (remove milliseconds)
-const truncateToSeconds = (value: string | Date | null | undefined): string => {
-  if (!value) return ""
-  const isoString = value instanceof Date ? value.toISOString() : String(value)
-  // Remove milliseconds and timezone info, keep to seconds
-  return isoString.replace(/\.\d{3}Z?$/, "").replace(/Z$/, "")
+// Convert a CAD (Date) or NERIS (offset ISO string) timestamp to whole epoch seconds.
+// Both representations resolve to the same absolute instant regardless of which
+// timezone/offset they were expressed in, so this is what tolerance comparisons run on.
+const toEpochSeconds = (value: string | Date | null | undefined): number | null => {
+  if (!value) return null
+  const date = value instanceof Date ? value : new Date(value)
+  if (isNaN(date.getTime())) return null
+  return Math.floor(date.getTime() / 1000)
 }
 
 // Format date for display

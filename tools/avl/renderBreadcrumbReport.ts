@@ -27,17 +27,17 @@ export const renderBreadcrumbReportTool = {
     nerisUnits: z.string().optional().describe("Comma-separated unit list from NERIS"),
     nerisDispatchCode: z.string().optional().describe("NERIS dispatch code"),
     nerisDispatched: z.string().optional().describe("NERIS dispatched time (HH:MM:SS)"),
-    nerisTurnout: z.string().optional().describe("NERIS turnout time (elapsed MM:SS)"),
-    nerisEnroute: z.string().optional().describe("NERIS en route time (elapsed MM:SS)"),
-    nerisTravel: z.string().optional().describe("NERIS travel time (elapsed MM:SS)"),
-    nerisOnscene: z.string().optional().describe("NERIS on scene time (elapsed MM:SS)"),
-    nerisOnsceneDur: z.string().optional().describe("NERIS on scene duration (elapsed MM:SS)"),
-    nerisResponse: z.string().optional().describe("NERIS response time (elapsed MM:SS)"),
-    nerisCallArrival: z.string().optional().describe("NERIS call to arrival time (elapsed MM:SS)"),
+    nerisEnroute: z.string().optional().describe("NERIS unit en route clock time (HH:MM:SS), from resources.units[].enroute. Not an elapsed duration."),
+    nerisOnscene: z.string().optional().describe("NERIS unit on-scene clock time (HH:MM:SS), from resources.units[].onScene. Not an elapsed duration."),
+    nerisTurnout: z.string().optional().describe("NERIS turnout duration (elapsed MM:SS), from resources.units[].turnoutDuration"),
+    nerisTravel: z.string().optional().describe("NERIS travel duration (elapsed MM:SS), from resources.units[].travelDuration"),
+    nerisOnsceneDur: z.string().optional().describe("NERIS on-scene duration (elapsed MM:SS), from resources.units[].onSceneDuration"),
+    nerisResponse: z.string().optional().describe("NERIS response duration (elapsed MM:SS), from resources.units[].responseDuration"),
+    nerisCallArrival: z.string().optional().describe("NERIS call arrival clock time (HH:MM:SS) — when the 911 call reached dispatch, from incidentTimes.dispatchCallArrival. Not an elapsed duration."),
     nerisCleared: z.string().optional().describe("NERIS cleared time (HH:MM:SS)"),
 
     // Timeline events (JSON string of array)
-    timelineEvents: z.string().describe("JSON array of timeline events. Each event: {time: 'HH:MM:SS', type: 'dot-cad|dot-neris|dot-depart|dot-arrive|dot-staged|dot-ems', title: string, desc: string, isDim?: boolean, isSmall?: boolean, section?: string}"),
+    timelineEvents: z.string().describe("JSON array of timeline events. Each event: {time: 'HH:MM:SS', type: 'dot-cad|dot-avl|dot-neris', title: string, desc: string, isDim?: boolean, isSmall?: boolean, section?: string}"),
 
     // Footer
     totalBreadcrumbs: z.string().describe("Total breadcrumb record count"),
@@ -146,9 +146,12 @@ export const renderBreadcrumbReportTool = {
         html = beforeTimeline + '<div class="timeline">\n' + timelineHtml + afterTimeline
       }
 
-      // Write report to public reports directory
+      // Write report to public reports directory. Each generation gets a unique filename
+      // (incident number + timestamp) so re-running for the same incident never overwrites
+      // a previous report — the URL is cached by nginx as "immutable" for 7 days, so two
+      // different reports must never share one.
       const reportsDir = "/var/www/html/cad-reports"
-      const filename = `breadcrumb-${input.incidentNumber}.html`
+      const filename = `breadcrumb-${input.incidentNumber}-${Date.now()}.html`
       const filepath = `${reportsDir}/${filename}`
       const publicUrl = `https://mcp.franklintn.gov/cad-reports/${filename}`
 

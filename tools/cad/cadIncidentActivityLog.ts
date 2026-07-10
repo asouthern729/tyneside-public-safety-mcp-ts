@@ -113,12 +113,12 @@ ${ operationalOnly ? "(Noise filtered: Incident Viewed, Custom Timer, etc.)" : "
 Activity Entries:
 ${ formatResults(results) }
 
-Activity Reference for Breadcrumb Timeline (dot-type mapping):
+Activity Reference for Breadcrumb Timeline (dot-type mapping — all CAD-origin activities use dot-cad):
   • Disp              → dot-cad (dispatched)
-  • Enrt              → dot-depart (en route)
-  • On Scene          → dot-arrive (arrived on scene)
-  • Staged            → dot-staged (unit staged)
-  • Pt Contact        → dot-ems (patient contact)
+  • Enrt              → dot-cad (en route)
+  • On Scene          → dot-cad (arrived on scene)
+  • Staged            → dot-cad (unit staged)
+  • Pt Contact        → dot-cad (patient contact)
   • Available         → dot-cad (dim: unit cleared/available)
   • Response Closed   → dot-cad (dim: incident closed)
   • Acknowledge       → operational marker

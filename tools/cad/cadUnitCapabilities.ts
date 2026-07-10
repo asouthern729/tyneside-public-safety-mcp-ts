@@ -14,7 +14,7 @@ export const cadUnitCapabilitiesTool = {
       // Fuzzy match unit name
       const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
 
-      if (!unitMatch.matched) {
+      if (unitMatch.matches.length === 0) {
         return {
           content: [
             {
@@ -25,8 +25,8 @@ export const cadUnitCapabilitiesTool = {
         }
       }
 
-      const matchedUnit = unitMatch.matched
-      const unitMatchInfo = `Unit Fuzzy Match: "${unit}" → "${matchedUnit}" (confidence: ${(unitMatch.score * 100).toFixed(0)}%)\n\n`
+      const matchedUnit = unitMatch.matches[0].value
+      const unitMatchInfo = `Unit Fuzzy Match: "${unit}" → "${matchedUnit}" (confidence: ${(unitMatch.matches[0].score * 100).toFixed(0)}%)\n\n`
 
       const results = await executeQuery(
         `

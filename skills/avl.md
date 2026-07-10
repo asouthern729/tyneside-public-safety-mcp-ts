@@ -212,12 +212,14 @@ Generate and publish a professional HTML report combining AVL breadcrumb data wi
 - `totalBreadcrumbs` (required): Count of AVL breadcrumb records
 - `totalApparatus` (required): Count of unique apparatus that responded
 - **NERIS fields (optional)** — if `nerisIncidentNumber` is omitted or empty, a simplified template without the NERIS section is used. Include all NERIS fields if data is available:
+  - **Looking up the NERIS record for a specific incident:** CAD and NERIS have no shared incident number, so find the match by time/place proximity, not by ID. Call `neris_list_incidents` with `onsetDateMin`/`onsetDateMax` set to a tight window around the CAD incident's `First Unit Assigned Time` (same day, ±5 minutes is plenty), then confirm by overlapping address/units. Do **not** require an exact-timestamp match — CAD and NERIS clocks round independently by a few seconds. The point of the NERIS section is to let a human visually compare NERIS-reported timestamps against the AVL/CAD timeline, so once you've found the right incident by proximity, populate the NERIS fields from it unconditionally — never leave the section empty just because there's no exact match. Only omit NERIS fields if no NERIS incident exists at all for that date/unit/address (e.g. too recent — NERIS records are typically created hours to days after dispatch).
   - `nerisIncidentNumber`: NERIS/ESO incident number (e.g., "26-0004966") — presence determines template selection
   - `nerisStatus`: NERIS submission status (e.g., "Locked · Submitted")
   - `nerisOnsetTime`: NERIS onset timestamp (HH:MM:SS)
   - `nerisTypeFriendly`: Human-readable NERIS incident type
   - `nerisUnits`: Comma-separated list of units from NERIS
-  - `nerisDispatchCode`, `nerisDispatched`, `nerisTurnout`, `nerisEnroute`, `nerisTravel`, `nerisOnscene`, `nerisOnsceneDur`, `nerisResponse`, `nerisCallArrival`, `nerisCleared`: Timing and detail fields
+  - `nerisDispatchCode`, `nerisDispatched`, `nerisTurnout`, `nerisEnroute`, `nerisTravel`, `nerisOnscene`, `nerisOnsceneDur`, `nerisResponse`, `nerisCleared`: Timing and detail fields
+  - `nerisCallArrival`: **Not** a unit-arrival metric and not redundant with "On Scene" — it's the clock time (HH:MM:SS) the 911 call reached dispatch, i.e. `incidentTimes.dispatchCallArrival` from `neris_get_incident`. Pull it straight from that field rather than computing anything.
 - Optional incident fields: `badge`, `unitId`
 
 **Timeline Event Format:**
@@ -225,7 +227,7 @@ Each event in the `timelineEvents` JSON array should follow this structure:
 ```json
 {
   "time": "HH:MM:SS",
-  "type": "dot-cad|dot-neris|dot-depart|dot-arrive|dot-staged|dot-ems",
+  "type": "dot-cad|dot-avl|dot-neris",
   "title": "Event title text",
   "desc": "Descriptive details",
   "section": "Dispatch|Units rolling|On scene|Released / staged|Incident closed",
@@ -234,15 +236,19 @@ Each event in the `timelineEvents` JSON array should follow this structure:
 }
 ```
 
-**Dot types:**
-- `dot-cad` — Blue; CAD system events (call received, unit assigned, closed)
+**Dot types (colored by data origin):**
+- `dot-cad` — Blue; all CAD-sourced events (dispatched, en route, on scene, staged, patient contact, available, closed)
+- `dot-avl` — Green; all AVL-sourced events (breadcrumb waypoints, first movement, peak speed)
 - `dot-neris` — Purple; NERIS RMS events (onset recorded, classification)
-- `dot-depart` — Green; Apparatus departing station
-- `dot-arrive` — Red; Units confirmed on scene
-- `dot-staged` — Gray; Units released, staged, or turned around
-- `dot-ems` — Amber; EMS units
 
-**Output:** Generates and publishes HTML document to a public server. Returns a shareable HTTPS URL (e.g., `https://mcp.franklintn.gov/cad-reports/breadcrumb-2871690.html`) that can be accessed by anyone without authentication. 
+**NERIS breadcrumb events (every available timestamp, not just onset/dispatch/enroute/onscene/cleared):**
+The NERIS summary grid at the top of the report only has 8 fixed cells (Dispatched/En Route/On Scene/Cleared + Turnout/Travel/Response/On Scene Dur.) — leave that as-is. But the **timeline itself has no such limit**: every `.event` row is rendered generically from `timelineEvents`, so add a `dot-neris` breadcrumb for **every populated timestamp** `neris_get_incident` returns, not just the handful in the summary grid. Pull from two places on the NERIS incident record:
+- **Per unit**, from `resources.units[]` (match `unitId.name` to the CAD Radio Name) — include whichever of these are non-null: `dispatch`, `enroute`, `onScene`, `staged`, `cancelledEnroute`, `atPatient`, `enrouteToHospital`, `arrivedAtHospital`, `agencyTransferOfCare`, `facilityTransferOfCare`, `clearedHospital`, `clearedScene`. Label each event `NERIS · [UNIT_ID] <Event>` (e.g. `NERIS · E2FK Staged`, `NERIS · E2FK Patient Contact`, `NERIS · E2FK Cancelled En Route`).
+- **Incident-level**, from `incidentTimes` — include whichever are non-null: `dispatchCallCreation`, `dispatchCallAnswering`, `dispatchCallArrival`, `commandEstablished`, `sizeupComplete`, `primarySearchBegan`, `primarySearchComplete`, `waterOnFire`, `fireUnderControl`, `fireKnockedDown`, `suppressionEffortsComplete`, `extricationComplete`, `clear`. Label each `NERIS · <Event>` (e.g. `NERIS · Command Established`, `NERIS · Water On Fire`).
+
+Most of these fields will be null for routine EMS/non-fire calls (hospital-transport and fireground-progression fields only populate when applicable) — only emit an event for fields that are actually present; don't fabricate placeholders for null ones.
+
+**Output:** Generates and publishes HTML document to a public server. Returns a shareable HTTPS URL (e.g., `https://mcp.franklintn.gov/cad-reports/breadcrumb-2871690-1720627200000.html`) that can be accessed by anyone without authentication. The filename includes a timestamp so re-running the tool for the same incident always produces a new URL rather than overwriting a previous report (report URLs are cached as immutable for 7 days, so two different reports must never share one).
 
 ⚠️ **Important:** The report is NOT displayed in this chat. Instead, **click the returned URL** to open the report in your browser. Reports are single-page responsive HTML that display in any browser. Report is automatically deleted 7 days after generation.
 
@@ -402,23 +408,28 @@ When analyzing AVL data:
 2. Build minute-by-minute timeline of unit positions and movements
 3. Support after-action review and training
 
-### Building Complete Breadcrumb Reports (AVL + CAD Timeline)
+### Building Complete Breadcrumb Reports (AVL + CAD + NERIS Timeline)
+
+**⚠️ MANDATORY — read before calling `render_breadcrumb_report`:** Every `timelineEvents` entry must come from an actual tool call's returned data — `cad_incident_activity_log`, `avl_incident_track`, or `neris_get_incident`. Never invent, paraphrase, or narrate events from general knowledge of how a response "typically" goes (no "Unit Alerted," "Extrication Underway," "Operations Complete" unless those are literally what a tool returned). If you haven't called all three tools for this incident, you are not ready to call `render_breadcrumb_report`.
 
 1. Start with an incident number (e.g., from CAD search results)
-2. Call CAD skill's `cad_incident_activity_log` to get all dispatch events (Disp, Enrt, On Scene, etc.)
-3. Call `avl_incident_track` with the same incident number to get GPS breadcrumbs
-4. Merge both datasets into a unified `timelineEvents` array:
-   - Map CAD activity log entries to breadcrumb dot types:
+2. **Required:** Call `cad_incident_activity_log` to get all dispatch events (Disp, Enrt, On Scene, etc.) — CAD data always exists for a dispatched incident, there is no valid reason to skip this.
+3. **Required:** Call `avl_incident_track` with the same incident number to get GPS breadcrumbs — AVL data always exists for a dispatched apparatus, there is no valid reason to skip this.
+4. **Required — do not skip by default:** Look up the matching NERIS record. Call `neris_list_incidents` with `onsetDateMin`/`onsetDateMax` set to a tight window (±5 min, widen to ±10–15 min if nothing turns up) around the CAD incident's dispatch time, confirm by address/unit overlap (not an exact-timestamp join — CAD and NERIS clocks round independently), then call `neris_get_incident` for the full record. NERIS is the *only* one of the three sources that can legitimately be absent, and only for one reason: the incident is too recent — personnel haven't submitted/locked the NERIS report yet (typically hours to days after dispatch). For anything older than a day or two, a missing NERIS record is a red flag to double-check your lookup before concluding it doesn't exist. Most reports you build SHOULD have NERIS data — treat "no NERIS section" as the exception, not the default.
+5. Merge all three datasets into a unified `timelineEvents` array:
+   - Map CAD activity log entries to breadcrumb dot types (all CAD-origin events use `dot-cad`):
      - `Disp` → `dot-cad` (dispatched)
-     - `Enrt` → `dot-depart` (en route)
-     - `On Scene` → `dot-arrive` (arrived on scene)
-     - `Staged` → `dot-staged` (unit staged)
-     - `Pt Contact` → `dot-ems` (patient contact)
+     - `Enrt` → `dot-cad` (en route)
+     - `On Scene` → `dot-cad` (arrived on scene)
+     - `Staged` → `dot-cad` (unit staged)
+     - `Pt Contact` → `dot-cad` (patient contact)
      - `Available` → `dot-cad` with `isDim: true` (unit cleared)
-   - Include AVL breadcrumb positions (optionally selected for key timestamps like first movement, arrival)
+   - Include AVL breadcrumb positions using `dot-avl` (optionally selected for key timestamps like first movement, arrival)
+   - Include **every populated NERIS timestamp** found in step 4 as a `dot-neris` event (see "NERIS breadcrumb events" below for the full field list — dispatch/enroute/onScene/staged/atPatient/cancelledEnroute/clearedScene per unit, plus incident-level command/fireground timestamps). Do not stop at just onset — if NERIS data was found, its unit-level timestamps must appear in the timeline, not just the summary grid.
    - Sort combined array by `datetime` ascending
-5. Call `render_breadcrumb_report` with the merged `timelineEvents` array
-6. **Result:** Complete narrative with both CAD dispatch events and unit movement traces
+6. Call `render_breadcrumb_report` with the merged `timelineEvents` array and NERIS summary fields (if found)
+7. **Before calling the tool, verify:** did you call all three tools? Does `timelineEvents` contain at least one `dot-neris` entry unless you confirmed no NERIS record exists yet? If either answer is no, go back — don't render an incomplete report.
+8. **Result:** Complete narrative with CAD dispatch events, unit movement traces, and NERIS timestamps for side-by-side comparison
 
 **Key:** The `Incident ID` returned by `cad_incident_activity_log` links directly to incident views used by AVL tools, enabling seamless integration.
 
