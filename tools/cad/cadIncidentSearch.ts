@@ -44,21 +44,22 @@ export const cadIncidentSearchTool = {
       if (datePreset) {
         const today = new Date()
         today.setUTCHours(0, 0, 0, 0)
-        const tomorrow = new Date(today)
-        tomorrow.setDate(tomorrow.getDate() + 1)
+        // filters below use "< end 23:59:59", i.e. end is inclusive of its whole day,
+        // so the end boundary must be yesterday for the window to stop at today 00:00
+        const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000)
 
         switch (datePreset) {
           case "last24h":
-            resolvedStartDate = new Date(today.getTime() - 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            resolvedStartDate = yesterday.toISOString().split("T")[0]
+            resolvedEndDate = yesterday.toISOString().split("T")[0]
             break
           case "last7d":
             resolvedStartDate = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            resolvedEndDate = yesterday.toISOString().split("T")[0]
             break
           case "last30d":
             resolvedStartDate = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            resolvedEndDate = yesterday.toISOString().split("T")[0]
             break
         }
       }

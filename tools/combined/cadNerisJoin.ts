@@ -50,7 +50,7 @@ interface JoinedRecord {
 
 export const cadNerisJoinTool = {
   name: "cad_neris_join",
-  description: "Join CAD and NERIS incident data using timestamp-based matching (First Unit Assigned Time = OnsetDate, truncated to seconds). Returns combined records with enrichment from both systems.",
+  description: "Join CAD and NERIS incident data using timestamp-based matching (First Unit Assigned Time = OnsetDate, truncated to seconds). Returns combined records with enrichment from both systems. For HISTORICAL analysis only — NERIS records are created after the fact (hours to days after dispatch), so recent/live incidents will be missing or excluded by default (includeUnmatched: false). For recent or real-time incident queries, use cad_incident_search instead.",
   inputSchema: z.object({
     startDate: z.string().describe("Start date (YYYY-MM-DD format)"),
     endDate: z.string().describe("End date (YYYY-MM-DD format)"),
@@ -189,6 +189,17 @@ export const cadNerisJoinTool = {
       })
 
       if (joined.length === 0) {
+        if (cadResults.length > 0) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `No NERIS-matched incidents found, but ${cadResults.length} CAD incident(s) exist in this date range without a NERIS match (likely too recent — NERIS records are created after the fact). Retry with includeUnmatched: true to see them here, or use cad_incident_search for CAD-only results.`,
+              },
+            ],
+          }
+        }
+
         return {
           content: [
             {
@@ -200,13 +211,16 @@ export const cadNerisJoinTool = {
       }
 
       const matchedCount = joined.filter((r) => r.matched).length
-      const unmatchedCount = joined.filter((r) => !r.matched).length
+      const actualUnmatchedCount = cadResults.length - matchedCount
+      const unmatchedNote = includeUnmatched
+        ? `Unmatched CAD: ${actualUnmatchedCount}`
+        : `Unmatched CAD: ${actualUnmatchedCount} (not shown — pass includeUnmatched: true to include them)`
 
       return {
         content: [
           {
             type: "text" as const,
-            text: `CAD-NERIS Join Results\nMatched: ${matchedCount} | Unmatched CAD: ${unmatchedCount}\n\n${formatResults(joined)}`,
+            text: `CAD-NERIS Join Results\nMatched: ${matchedCount} | ${unmatchedNote}\n\n${formatResults(joined)}`,
           },
         ],
       }
