@@ -22,9 +22,7 @@ tools:
   - list_problem_types
   - list_jurisdictions
   - cad_neris_join
-  - cad_unit_capabilities
-  - cad_capability_units
-  - list_capabilities
+  - render_turnout_report
 ---
 
 # CAD Operations Skill
@@ -291,49 +289,22 @@ Join CAD and NERIS incident data using timestamp-based matching, for **historica
 
 **If this tool says "no NERIS-matched incidents" but mentions unmatched CAD incidents exist:** that is not a dead end — it means the CAD data is there but too recent to have a NERIS match. Immediately follow up with `cad_incident_search` (or retry with `includeUnmatched: true`) rather than reporting "no results" to the user.
 
----
-
-### 12. `cad_unit_capabilities`
-Get all on-board capabilities for a specific unit, with fuzzy unit-name matching.
+### 12. `render_turnout_report`
+Generate and publish a daily turnout analysis report covering one fire-department day (06:00–06:00, not midnight-to-midnight). Aggregates call volume and avg turnout by time-of-day shift, call-type breakdown, geographic hotspot clustering, and rule-based observations, then publishes an HTML report and returns a shareable URL.
 
 **Use cases:**
-- "What capabilities does Engine 2 have onboard?"
-- "What equipment is on Ladder 5?"
+- "Generate today's turnout report"
+- "Build a daily analysis report for yesterday"
 
 **Parameters:**
-- `jurisdiction` (required): `"Franklin FD"` or `"FKPD"`
-- `unit` (required): Unit name with fuzzy matching (e.g., `"engine 2"`, `"ladder 5"`, `"E2FK"`)
+- `datePreset` (required): `"today"` (06:00 today → 06:00 tomorrow) or `"yesterday"` (06:00 yesterday → 06:00 today)
 
-**Data source:** `dbo.VehicleCapabilities_vw` — joined by unit name after resolving the unit via the same fuzzy matcher used by the AVL tools (`fuzzyMatchUnit`), so unit input is forgiving of natural-language phrasing and typos.
+**What it does under the hood** (for context if debugging or extending it — this tool pulls its own data, no manual query assembly needed):
+- Queries `vw_CAD_All`, filtered to `[Jurisdiction] = 'Franklin FD'`, for all incidents in the 24-hour window (dispatch timestamp is `[Response Date]` — this view has no `[Date / Time]` or per-incident response-time column, that's a common mistake) to compute total calls, call-type breakdown, shift-based call volume, and geographic hotspot clusters (incidents within 0.5 miles of each other)
+- Avg turnout (both the summary-grid figure and the per-shift "By Time of Day" turnout chart) / best response come from real AVL breadcrumb data, not a CAD column: a single batched query against `vw_AVL_FFD_Incident` for the whole period computes each unit's turnout as `DATEDIFF(second, first breadcrumb, first Speed>0 breadcrumb)` per incident (same method as `avl_incident_response_time`, just aggregated across every incident at once instead of one call per incident) — incidents with no AVL data in the period (48h retention window) simply don't contribute, so most rows/shifts in an older period will show `—`/a gap in the chart, that's expected, not a bug
+- Generates rule-based observations (recurring medical/behavioral-health hotspots, AVL data-retention coverage) — if no rule fires, the section is omitted
 
----
-
-### 13. `cad_capability_units`
-Find all units equipped with a specific capability, with fuzzy capability matching. Grouped by jurisdiction.
-
-**Use cases:**
-- "Which units have rescue equipment?"
-- "Find units with ALS (Advanced Life Support) capability"
-- "What units can do backup?"
-
-**Parameters:**
-- `capability` (required): Capability name or code with fuzzy matching (e.g., `"rescue"`, `"backup"`, `"ALS"`)
-- `jurisdiction` (optional): Filter to `"Franklin FD"` or `"FKPD"`
-
-**Data source:** `dbo.VehicleCapabilities_vw`
-
----
-
-### 14. `list_capabilities`
-List all distinct vehicle capabilities available on CAD units (cached, refreshed every 6 hours).
-
-**Use cases:**
-- "What capabilities exist that I can search by?"
-- Use before `cad_capability_units` to confirm valid capability codes/names.
-
-**Parameters:** None
-
-**Data source:** `dbo.VehicleCapabilities_vw`
+**Output:** Publishes to a public URL (e.g., `https://mcp.franklintn.gov/cad-reports/turnout-2026-07-08-1720627200000.html`, timestamped so re-running for the same day never overwrites a prior report) and auto-deletes after 7 days — same pattern as `render_breadcrumb_report`.
 
 ---
 
