@@ -18,6 +18,10 @@ tools:
   - cad_incident_search
   - cad_incident_activity_log
   - cad_query
+  - list_incident_types
+  - list_problem_types
+  - list_jurisdictions
+  - cad_neris_join
 ---
 
 # CAD Operations Skill
@@ -122,10 +126,12 @@ Search and analyze incidents with a lightweight column set optimized for large r
 - "Find all incidents at a specific address"
 
 **Parameters:**
-- `startDate` (required): Start date (YYYY-MM-DD)
-- `endDate` (required): End date (YYYY-MM-DD)
-- `incidentType` (optional): Filter by incident type (partial match)
-- `jurisdiction` (optional): Filter by jurisdiction/department (exact match)
+- `startDate` (optional): Start date (YYYY-MM-DD) — required unless `datePreset` is used
+- `endDate` (optional): End date (YYYY-MM-DD) — required unless `datePreset` is used
+- `datePreset` (optional): Quick date filter — `"last24h"`, `"last7d"`, or `"last30d"`. Takes precedence over `startDate`/`endDate` when provided.
+- `incidentType` (optional): Filter by incident type (partial match, case-insensitive). Use `list_incident_types` to see valid values.
+- `problem` (optional): Filter by problem code (partial match). Use `list_problem_types` to see valid values.
+- `jurisdiction` (optional): Filter by jurisdiction/department (exact match). Use `list_jurisdictions` to see valid values.
 - `agency` (optional): Filter by agency type ("FIRE" or "LAW")
 - `disposition` (optional): Filter by disposition (partial match)
 - `limit` (optional): Number of rows to return 
@@ -152,7 +158,46 @@ Search and analyze incidents with a lightweight column set optimized for large r
 
 ---
 
-### 6. `cad_incident_activity_log`
+### 6. `list_incident_types`
+List all distinct incident types available in CAD data, to confirm valid values before filtering `cad_incident_search` or `cad_query` by `incidentType`.
+
+**Use cases:**
+- "What incident types exist in CAD?"
+- "Confirm the exact spelling of an incident type before filtering"
+
+**Parameters:** none
+
+**Output:** Numbered list of distinct incident type strings. Cached server-side and refreshed every 6 hours.
+
+---
+
+### 7. `list_problem_types`
+List all distinct problem codes/types available in CAD data, to confirm valid values before filtering `cad_incident_search` or `cad_query` by `problem`.
+
+**Use cases:**
+- "What problem codes exist in CAD?"
+- "Confirm the exact problem code before filtering"
+
+**Parameters:** none
+
+**Output:** Numbered list of distinct problem code strings. Cached server-side and refreshed every 6 hours.
+
+---
+
+### 8. `list_jurisdictions`
+List all distinct jurisdictions/departments available in CAD data. Prefer this over the static Jurisdictions Reference table below when you need to confirm current values, since it reflects live data.
+
+**Use cases:**
+- "What jurisdictions are in CAD?"
+- "Confirm the exact jurisdiction spelling before filtering"
+
+**Parameters:** none
+
+**Output:** Numbered list of distinct jurisdiction strings. Cached server-side and refreshed every 6 hours.
+
+---
+
+### 9. `cad_incident_activity_log`
 Retrieve unit status changes and system events for a specific incident to build accurate dispatch/status timelines. Returns chronological activity entries ideal for populating `timelineEvents` in breadcrumb reports.
 
 **Use cases:**
@@ -206,7 +251,7 @@ Retrieve unit status changes and system events for a specific incident to build 
 
 ---
 
-### 7. `cad_query`
+### 10. `cad_query`
 Execute custom SQL SELECT queries against `vw_CAD_All` for ad-hoc analysis.
 
 **Use cases:**
@@ -219,6 +264,41 @@ Execute custom SQL SELECT queries against `vw_CAD_All` for ad-hoc analysis.
 - `limit` (optional): Max rows to return (default: 500, max: 10000)
 
 **Validation:** Query must be SELECT-only and reference `vw_CAD_All`
+
+---
+
+### 11. `cad_neris_join`
+Join CAD and NERIS incident data using timestamp-based matching, for **historical** analysis where both CAD and NERIS records exist.
+
+**Use cases:**
+- "Show fire incidents from last month with full NERIS narrative and RMS details"
+- "Compare CAD response times against NERIS-reported incident types for Q1"
+
+**Parameters:**
+- `startDate` (required): Start date (YYYY-MM-DD)
+- `endDate` (required): End date (YYYY-MM-DD)
+- `jurisdiction` (optional): Filter by CAD jurisdiction
+- `agency` (optional): Filter by CAD agency ("FIRE" or "LAW")
+- `includeUnmatched` (optional, default `false`): Include CAD records with no NERIS match
+
+**⚠️ Not for recent or real-time incidents:** NERIS records are created *after the fact*, during fire department intake/reporting — they can lag dispatch by hours to days. With the default `includeUnmatched: false`, an incident that dispatched minutes or hours ago will not appear here even though it's a valid, active CAD incident. **For "recent," "today," "last 24 hours," or "most recent incident" queries, always use `cad_incident_search` first.** Reach for `cad_neris_join` only when the user explicitly wants NERIS-enriched fields (RMS narrative, submission status, etc.) or is analyzing a historical period where NERIS matching has had time to complete.
+
+**If this tool says "no NERIS-matched incidents" but mentions unmatched CAD incidents exist:** that is not a dead end — it means the CAD data is there but too recent to have a NERIS match. Immediately follow up with `cad_incident_search` (or retry with `includeUnmatched: true`) rather than reporting "no results" to the user.
+
+---
+
+## Query Prioritization: Recent vs. Historical Incidents
+
+**Always start with `cad_incident_search` for recent, live, or "most recent" incident queries** (e.g., "any structure fires today?", "show fire calls in the last 24 hours"). CAD dispatch data is available immediately; `cad_neris_join` will silently omit these incidents because their NERIS record doesn't exist yet.
+
+| Query type | Tool |
+|---|---|
+| Recent/live incidents, "today," "last N hours/days" | `cad_incident_search` (use `datePreset` for quick ranges) |
+| Incident type / problem / jurisdiction filtering | `cad_incident_search` with `incidentType`, `problem`, or `jurisdiction` |
+| NERIS-enriched historical analysis (narrative, RMS status) | `cad_neris_join` |
+| Detailed single-incident timeline (breadcrumbs, status changes) | `cad_incident_activity_log` + AVL tools, optionally enriched with `neris_get_incident` |
+
+If `cad_neris_join` returns no results or fewer than expected for a recent date range, retry with `cad_incident_search` before concluding there's no incident data.
 
 ---
 
@@ -335,13 +415,19 @@ When analyzing CAD data:
 
 9. **Use `cad_query` for deep dives** — When a pre-built tool doesn't fit the question, write a targeted SELECT. Best for targeted lookups and custom analysis, not for broad queries returning many rows.
 
-9. **Response times matter** — Elapsed time columns track dispatch efficiency; use for performance metrics. Supplement with AVL `avl_incident_response_time` tool for GPS-derived metrics like first movement (departure) and last breadcrumb (arrival).
+10. **Response times matter** — Elapsed time columns track dispatch efficiency; use for performance metrics. Supplement with AVL `avl_incident_response_time` tool for GPS-derived metrics like first movement (departure) and last breadcrumb (arrival).
 
-10. **Coordinates available** — Longitude/Latitude enable geographic clustering and hotspot analysis
+11. **Coordinates available** — Longitude/Latitude enable geographic clustering and hotspot analysis
 
-11. **Disposition codes** — Outcome classification (e.g., arrest, medical transport, false alarm) enables outcome analysis
+12. **Disposition codes** — Outcome classification (e.g., arrest, medical transport, false alarm) enables outcome analysis
 
-12. **No write access** — All tools are SELECT-only; CAD data is read-only for analysis
+13. **No write access** — All tools are SELECT-only; CAD data is read-only for analysis
+
+14. **Confirm values before filtering** — When a user's incident type, problem code, or jurisdiction filter doesn't return expected results, call `list_incident_types`, `list_problem_types`, or `list_jurisdictions` to check exact spelling/casing before assuming no data exists.
+
+15. **Use `datePreset` for quick relative-date queries** — For "last 24 hours", "last 7 days", or "last 30 days" requests, pass `datePreset` to `cad_incident_search` instead of computing `startDate`/`endDate` manually.
+
+16. **Never default to `cad_neris_join` for recent incidents** — It only returns CAD records matched to a NERIS record, and NERIS records lag dispatch by hours to days. Use `cad_incident_search` first for anything "recent," "today," or "most recent"; reserve `cad_neris_join` for historical, NERIS-enriched analysis. See "Query Prioritization" above.
 
 ---
 

@@ -7,7 +7,7 @@
     "dev": "nodemon --exec tsx app.ts",
     "start": "npx tsx dist/app.js --port 7001",
     "test": "echo \"Error: no test specified\" && exit 1",
-    "deploy": "rsync -av --delete dist/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/dist/ && rsync -av package.json package-lock.json andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/ && rsync -av config/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/src/config/ && ssh andrew@cofasv30 'pm2 restart publicsafety-mcp-server'"
+    "deploy": "rsync -av --delete dist/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/dist/ && rsync -av package.json package-lock.json andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/ && rsync -av config/ andrew@cofasv30:/opt/builds/publicsafety-mcp-server-ts/src/config/ && ssh andrew@cofasv30 'pm2 restart publicsafety-mcp-server-ts'"
   },
   "keywords": [],
   "author": "IS Development",

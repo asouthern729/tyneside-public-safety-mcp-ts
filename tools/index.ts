@@ -3,6 +3,8 @@ export { describeTableTool } from "./mssql/describeTable"
 export { executeQueryTool } from "./mssql/executeQuery"
 export { getTablePreviewTool } from "./mssql/getTablePreview"
 
+export { listIncidentTypesTool, listProblemTypesTool, listJurisdictionsTool } from "./incident-lookup"
+
 export { listNerisIncidentsTool } from "./neris/listIncidents"
 export { getNerisIncidentTool } from "./neris/getIncident"
 
@@ -18,6 +20,9 @@ import {
   describeTableTool,
   executeQueryTool,
   getTablePreviewTool,
+  listIncidentTypesTool,
+  listProblemTypesTool,
+  listJurisdictionsTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
@@ -41,6 +46,9 @@ export default [
   describeTableTool,
   executeQueryTool,
   getTablePreviewTool,
+  listIncidentTypesTool,
+  listProblemTypesTool,
+  listJurisdictionsTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
