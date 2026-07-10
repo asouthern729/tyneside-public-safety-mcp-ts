@@ -3,12 +3,14 @@ import { z } from "zod"
 
 export const cadIncidentSearchTool = {
   name: "cad_incident_search",
-  description: "Search and analyze CAD incidents with a slim column set optimized for large result sets. Returns incident details without raw timestamps. Date range is required to prevent unbounded queries. For custom column selection, use cad_query.",
+  description: "Search and analyze CAD incidents with a slim column set optimized for large result sets. Returns incident details without raw timestamps. Use datePreset for quick filtering (last24h, last7d, last30d) or specify startDate/endDate. For custom column selection, use cad_query.",
   inputSchema: z.object({
-    startDate: z.string().describe("Start date (YYYY-MM-DD format) — required"),
-    endDate: z.string().describe("End date (YYYY-MM-DD format) — required"),
-    incidentType: z.string().optional().describe("Filter by incident type (partial match)"),
-    jurisdiction: z.string().optional().describe("Filter by jurisdiction/department (e.g., 'FRANKLIN PD')"),
+    startDate: z.string().optional().describe("Start date (YYYY-MM-DD format) — optional if using datePreset"),
+    endDate: z.string().optional().describe("End date (YYYY-MM-DD format) — optional if using datePreset"),
+    datePreset: z.enum(["last24h", "last7d", "last30d"]).optional().describe("Quick date filter: 'last24h', 'last7d', or 'last30d' (takes precedence over startDate/endDate)"),
+    incidentType: z.string().optional().describe("Filter by incident type (partial match, case-insensitive)"),
+    problem: z.string().optional().describe("Filter by problem code (partial match)"),
+    jurisdiction: z.string().optional().describe("Filter by jurisdiction/department (exact match, e.g., 'FRANKLIN PD')"),
     agency: z.string().optional().describe("Filter by agency ('FIRE' or 'LAW')"),
     disposition: z.string().optional().describe("Filter by disposition (partial match)"),
     limit: z.number().optional().describe("Maximum number of rows to return (default: 400, max: 2000)"),
@@ -16,7 +18,9 @@ export const cadIncidentSearchTool = {
   handler: (async ({
     startDate,
     endDate,
+    datePreset,
     incidentType,
+    problem,
     jurisdiction,
     agency,
     disposition,
@@ -24,20 +28,48 @@ export const cadIncidentSearchTool = {
   }: {
     startDate?: string
     endDate?: string
+    datePreset?: string
     incidentType?: string
+    problem?: string
     jurisdiction?: string
     agency?: string
     disposition?: string
     limit?: number
   }) => {
     try {
-      // Validate required date parameters
-      if (!startDate || !endDate) {
+      // Resolve date range from preset or explicit dates
+      let resolvedStartDate = startDate
+      let resolvedEndDate = endDate
+
+      if (datePreset) {
+        const today = new Date()
+        today.setUTCHours(0, 0, 0, 0)
+        const tomorrow = new Date(today)
+        tomorrow.setDate(tomorrow.getDate() + 1)
+
+        switch (datePreset) {
+          case "last24h":
+            resolvedStartDate = new Date(today.getTime() - 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            break
+          case "last7d":
+            resolvedStartDate = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            break
+          case "last30d":
+            resolvedStartDate = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+            resolvedEndDate = tomorrow.toISOString().split("T")[0]
+            break
+        }
+      }
+
+      // Validate resolved date parameters
+      if (!resolvedStartDate || !resolvedEndDate) {
         return {
           content: [
             {
               type: "text" as const,
-              text: "Error: startDate and endDate are required parameters.",
+              text: "Error: Either provide datePreset ('last24h', 'last7d', 'last30d') or both startDate and endDate in YYYY-MM-DD format.",
             },
           ],
         }
@@ -47,12 +79,15 @@ export const cadIncidentSearchTool = {
 
       // Build WHERE clause filters
       const filters: string[] = [
-        `[Response Date] >= '${ startDate } 00:00:00'`,
-        `[Response Date] < '${ endDate } 23:59:59'`,
+        `[Response Date] >= '${ resolvedStartDate } 00:00:00'`,
+        `[Response Date] < '${ resolvedEndDate } 23:59:59'`,
       ]
 
       if (incidentType) {
         filters.push(`[Incident Type] LIKE '%${ incidentType.replace(/'/g, "''") }%'`)
+      }
+      if (problem) {
+        filters.push(`[Problem] LIKE '%${ problem.replace(/'/g, "''") }%'`)
       }
       if (jurisdiction) {
         filters.push(`[Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'`)
