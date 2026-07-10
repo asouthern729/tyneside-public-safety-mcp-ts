@@ -1,13 +1,14 @@
 import { executeQuery } from "../mssql/connection"
+import { fuzzyMatchUnit } from "../avl-lookup/unitMatcher"
 import { z } from "zod"
 
 export const avlUnitMovementStartTool = {
   name: "avl_unit_movement_start",
-  description: "Find the first timestamp each apparatus began moving (Speed > 0) when responding to a specific incident. Useful for determining when units left station.",
+  description: "Find the first timestamp each apparatus began moving (Speed > 0) when responding to a specific incident with fuzzy unit name matching. Useful for determining when units left station. Accepts natural language like 'ladder 5' or 'truck 2'.",
   inputSchema: z.object({
     jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
     incidentId: z.string().describe("Incident ID (numeric portion, or full string with suffix like '2871690-FK' — will parse to integer)"),
-    unit: z.string().optional().describe("Filter to a specific vehicle/unit name (e.g., 'FK174', 'L5FK')"),
+    unit: z.string().optional().describe("Filter to a specific unit with fuzzy matching (e.g., 'ladder 5', 'engine 2', 'L5FK')"),
   }),
   handler: (async ({ jurisdiction, incidentId, unit }: { jurisdiction: string; incidentId: string; unit?: string }) => {
     try {
@@ -39,7 +40,24 @@ export const avlUnitMovementStartTool = {
         }
       }
 
-      const unitFilter = unit ? `AND [Vehicle Name] = '${unit.replace(/'/g, "''")}'` : ""
+      // Fuzzy match unit name if provided
+      let matchedUnit: string | null = null
+      let unitMatchInfo = ""
+      let unitFilter = ""
+
+      if (unit) {
+        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
+        matchedUnit = unitMatch.matched
+
+        if (matchedUnit) {
+          unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ matchedUnit }" (confidence: ${ (unitMatch.score * 100).toFixed(0) }%)\n`
+          unitFilter = `AND [Vehicle Name] = '${ matchedUnit.replace(/'/g, "''") }'`
+        } else {
+          // Fallback to exact match if fuzzy fails
+          unitFilter = `AND [Vehicle Name] = '${ unit.replace(/'/g, "''") }'`
+          unitMatchInfo = `\nUnit: No fuzzy match found for "${ unit }", using exact match attempt.\n`
+        }
+      }
 
       const results = await executeQuery(
         `
@@ -72,7 +90,7 @@ export const avlUnitMovementStartTool = {
           content: [
             {
               type: "text" as const,
-              text: `No units found that began moving on incident ${parsedId}${unit ? ` for unit ${unit}` : ""}.`,
+              text: `No units found that began moving on incident ${parsedId}${unit ? ` for unit ${unit}` : ""}.${unitMatchInfo}`,
             },
           ],
         }
@@ -82,7 +100,7 @@ export const avlUnitMovementStartTool = {
         content: [
           {
             type: "text" as const,
-            text: `Unit Movement Start — Incident ${parsedId}\n\n${formatResults(results)}`,
+            text: `Unit Movement Start — Incident ${parsedId}${unitMatchInfo}\n${formatResults(results)}`,
           },
         ],
       }
