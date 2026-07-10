@@ -7,10 +7,12 @@ export { listIncidentTypesTool, listProblemTypesTool, listJurisdictionsTool } fr
 
 export { listUnitsTool, listUnitsByTypeTool } from "./avl-lookup"
 
+export { listCapabilitiesTool } from "./capabilities-lookup"
+
 export { listNerisIncidentsTool } from "./neris/listIncidents"
 export { getNerisIncidentTool } from "./neris/getIncident"
 
-export { cadCallVolumeTool, cadCallsByHourTool, cadCallsByDayOfWeekTool, cadTopCallTypesTool, cadIncidentSearchTool, cadIncidentActivityLogTool, cadQueryTool } from "./cad"
+export { cadCallVolumeTool, cadCallsByHourTool, cadCallsByDayOfWeekTool, cadTopCallTypesTool, cadIncidentSearchTool, cadIncidentActivityLogTool, cadQueryTool, cadUnitCapabilitiesTool, cadCapabilityUnitsTool } from "./cad"
 
 export { cadNerisJoinTool } from "./combined"
 
@@ -27,6 +29,7 @@ import {
   listJurisdictionsTool,
   listUnitsTool,
   listUnitsByTypeTool,
+  listCapabilitiesTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
@@ -36,6 +39,8 @@ import {
   cadIncidentSearchTool,
   cadIncidentActivityLogTool,
   cadQueryTool,
+  cadUnitCapabilitiesTool,
+  cadCapabilityUnitsTool,
   cadNerisJoinTool,
   avlUnitMovementStartTool,
   avlUnitTrackTool,
@@ -55,6 +60,7 @@ export default [
   listJurisdictionsTool,
   listUnitsTool,
   listUnitsByTypeTool,
+  listCapabilitiesTool,
   listNerisIncidentsTool,
   getNerisIncidentTool,
   cadCallVolumeTool,
@@ -64,6 +70,8 @@ export default [
   cadIncidentSearchTool,
   cadIncidentActivityLogTool,
   cadQueryTool,
+  cadUnitCapabilitiesTool,
+  cadCapabilityUnitsTool,
   cadNerisJoinTool,
   avlUnitMovementStartTool,
   avlUnitTrackTool,
