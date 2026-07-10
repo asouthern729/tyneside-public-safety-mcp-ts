@@ -1,15 +1,16 @@
 import { executeQuery } from "../mssql/connection"
+import { fuzzyMatchIncidentType, fuzzyMatchProblem } from "../incident-lookup/incidentTypeMatcher"
 import { z } from "zod"
 
 export const cadIncidentSearchTool = {
   name: "cad_incident_search",
-  description: "Search and analyze CAD incidents with a slim column set optimized for large result sets. Returns incident details without raw timestamps. Use datePreset for quick filtering (last24h, last7d, last30d) or specify startDate/endDate. For custom column selection, use cad_query.",
+  description: "Search and analyze CAD incidents with fuzzy matching on incident types. Accepts natural language input like 'structure fire', 'struct fire', or typos — automatically matches to correct values. Use datePreset for quick filtering (last24h, last7d, last30d) or specify startDate/endDate. For custom column selection, use cad_query.",
   inputSchema: z.object({
     startDate: z.string().optional().describe("Start date (YYYY-MM-DD format) — optional if using datePreset"),
     endDate: z.string().optional().describe("End date (YYYY-MM-DD format) — optional if using datePreset"),
     datePreset: z.enum(["last24h", "last7d", "last30d"]).optional().describe("Quick date filter: 'last24h', 'last7d', or 'last30d' (takes precedence over startDate/endDate)"),
-    incidentType: z.string().optional().describe("Filter by incident type (partial match, case-insensitive)"),
-    problem: z.string().optional().describe("Filter by problem code (partial match)"),
+    incidentType: z.string().optional().describe("Filter by incident type with fuzzy matching (e.g., 'structure fire', 'struct fire', 'medical')"),
+    problem: z.string().optional().describe("Filter by problem code with fuzzy matching"),
     jurisdiction: z.string().optional().describe("Filter by jurisdiction/department (exact match, e.g., 'FRANKLIN PD')"),
     agency: z.string().optional().describe("Filter by agency ('FIRE' or 'LAW')"),
     disposition: z.string().optional().describe("Filter by disposition (partial match)"),
@@ -84,12 +85,51 @@ export const cadIncidentSearchTool = {
         `[Response Date] < '${ resolvedEndDate } 23:59:59'`,
       ]
 
+      // Fuzzy match incident type
+      let matchedIncidentType: string | null = null
+      let incidentTypeMatchInfo = ""
       if (incidentType) {
-        filters.push(`[Incident Type] LIKE '%${ incidentType.replace(/'/g, "''") }%'`)
+        const incidentTypeMatch = await fuzzyMatchIncidentType(incidentType, 0.65)
+        matchedIncidentType = incidentTypeMatch.matched
+
+        // Build match info for diagnostics
+        if (incidentTypeMatch.candidates.length > 0) {
+          incidentTypeMatchInfo = `\nIncident Type Fuzzy Match: "${ incidentType }" → "${ matchedIncidentType }" (confidence: ${ (incidentTypeMatch.score * 100).toFixed(0) }%)\n`
+        } else if (matchedIncidentType) {
+          incidentTypeMatchInfo = `\nIncident Type Fuzzy Match: "${ incidentType }" → "${ matchedIncidentType }" (confidence: ${ (incidentTypeMatch.score * 100).toFixed(0) }%)\n`
+        }
+
+        if (matchedIncidentType) {
+          filters.push(`[Incident Type] = '${ matchedIncidentType.replace(/'/g, "''") }'`)
+        } else {
+          // Fallback to partial match if fuzzy fails
+          filters.push(`[Incident Type] LIKE '%${ incidentType.replace(/'/g, "''") }%'`)
+          incidentTypeMatchInfo = `\nIncident Type: No fuzzy match found for "${ incidentType }", using partial match fallback.\n`
+        }
       }
+
+      // Fuzzy match problem code
+      let matchedProblem: string | null = null
+      let problemMatchInfo = ""
       if (problem) {
-        filters.push(`[Problem] LIKE '%${ problem.replace(/'/g, "''") }%'`)
+        const problemMatch = await fuzzyMatchProblem(problem, 0.65)
+        matchedProblem = problemMatch.matched
+
+        if (problemMatch.candidates.length > 0) {
+          problemMatchInfo = `\nProblem Code Fuzzy Match: "${ problem }" → "${ matchedProblem }" (confidence: ${ (problemMatch.score * 100).toFixed(0) }%)\n`
+        } else if (matchedProblem) {
+          problemMatchInfo = `\nProblem Code Fuzzy Match: "${ problem }" → "${ matchedProblem }" (confidence: ${ (problemMatch.score * 100).toFixed(0) }%)\n`
+        }
+
+        if (matchedProblem) {
+          filters.push(`[Problem] = '${ matchedProblem.replace(/'/g, "''") }'`)
+        } else {
+          // Fallback to partial match if fuzzy fails
+          filters.push(`[Problem] LIKE '%${ problem.replace(/'/g, "''") }%'`)
+          problemMatchInfo = `\nProblem Code: No fuzzy match found for "${ problem }", using partial match fallback.\n`
+        }
       }
+
       if (jurisdiction) {
         filters.push(`[Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'`)
       }
@@ -128,17 +168,18 @@ export const cadIncidentSearchTool = {
           content: [
             {
               type: "text" as const,
-              text: "No incidents found for the specified filters.",
+              text: `No incidents found for the specified filters.${ incidentTypeMatchInfo }${ problemMatchInfo }`,
             },
           ],
         }
       }
 
+      const matchInfoHeader = incidentTypeMatchInfo + problemMatchInfo
       return {
         content: [
           {
             type: "text" as const,
-            text: `Incident Search Results (${ results.length } rows):\n${ formatResults(results) }`,
+            text: `Incident Search Results (${ results.length } rows):${ matchInfoHeader }\n${ formatResults(results) }`,
           },
         ],
       }
