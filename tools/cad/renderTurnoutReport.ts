@@ -1,6 +1,7 @@
 import { writeFileSync } from "fs"
 import { z } from "zod"
 import { generateTurnoutReportData } from "../../utils/turnoutReportGenerator"
+import { describeError } from "../../utils/errors"
 
 export const renderTurnoutReportTool = {
   name: "render_turnout_report",
@@ -39,7 +40,7 @@ export const renderTurnoutReportTool = {
       const data = await generateTurnoutReportData(startTime, endTime)
 
       // Fetch template
-      const TEMPLATE_URL = "https://dev.franklintn.gov/claude-templates/daily-turnout-analysis.html"
+      const TEMPLATE_URL = "https://mcp.franklintn.gov/claude-templates/daily-turnout-analysis.html"
       const response = await fetch(TEMPLATE_URL)
       if (!response.ok) {
         return {
@@ -67,15 +68,19 @@ export const renderTurnoutReportTool = {
       // Replace summary grid
       html = html.replace(/\[TOTAL_CALLS\]/g, String(data.totalCalls))
       html = html.replace(/\[AVG_TURNOUT\]/g, data.avgTurnout > 0 ? `${data.avgTurnout}s` : "—")
-      html = html.replace(/\[AVG_TURNOUT_SAMPLE\]/g, `(n=${data.avgTurnoutSampleSize})`)
       html = html.replace(/\[PEAK_CALLS\]/g, String(data.peakPeriodCalls))
       html = html.replace(/\[PEAK_PERCENT\]/g, `${data.peakPeriodPercent}%`)
       html = html.replace(/\[BEST_RESPONSE\]/g, data.bestResponseTime > 0 ? `${data.bestResponseTime}s` : "—")
       html = html.replace(/\[BEST_RESPONSE_UNIT\]/g, data.bestResponseUnit)
 
-      // Replace call volume chart data
+      // Replace By Time of Day charts (call volume + avg turnout, same shift buckets)
       const chartData = data.callVolumeByShift.map((s) => s.count)
       html = html.replace(/\[CHART_DATA\]/g, JSON.stringify(chartData))
+
+      // null (not 0) for shifts with no AVL-tracked incidents, so Chart.js leaves a gap
+      // instead of drawing a misleading zero-second bar
+      const turnoutChartData = data.avgTurnoutByShift.map((s) => (s.sampleSize > 0 ? s.avgTurnout : null))
+      html = html.replace(/\[TURNOUT_CHART_DATA\]/g, JSON.stringify(turnoutChartData))
 
       // Replace call type breakdown table
       let callTypeTable = ""
@@ -120,13 +125,38 @@ export const renderTurnoutReportTool = {
       })
       html = html.replace(/\[TIMELINE_INCIDENTS\]/g, timelineHtml)
 
-      // Safeguard: Remove any remaining unreplaced placeholders
-      html = html.replace(/\[[^\]]*\]/g, "")
+      // Replace observations & recommendations section
+      if (data.recommendations.length > 0) {
+        const recommendationsHtml = data.recommendations
+          .map(
+            (r) => `
+        <div class="recommendation${r.tone === "success" ? " success" : ""}">
+          <div class="recommendation-text">${r.text}</div>
+        </div>
+        `
+          )
+          .join("")
+        html = html.replace(/\[RECOMMENDATIONS\]/g, recommendationsHtml)
+      } else {
+        const sectionStart = html.indexOf("<!-- RECOMMENDATIONS_SECTION_START -->")
+        const sectionEnd = html.indexOf("<!-- RECOMMENDATIONS_SECTION_END -->")
+        if (sectionStart !== -1 && sectionEnd !== -1) {
+          html = html.substring(0, sectionStart) + html.substring(sectionEnd + "<!-- RECOMMENDATIONS_SECTION_END -->".length)
+        }
+      }
 
-      // Write report to public reports directory
+      // Safeguard: Remove any remaining unreplaced placeholders. Matches only all-caps
+      // [PLACEHOLDER_TOKEN] identifiers — a blanket /\[[^\]]*\]/g would also strip the
+      // legitimate JS array literals in the chart <script> block below (e.g. `labels: [...]`).
+      html = html.replace(/\[[A-Z_][A-Z0-9_]*\]/g, "")
+
+      // Write report to public reports directory. Each generation gets a unique filename
+      // (date + timestamp) so re-running for the same day never overwrites a previous
+      // report — the URL is cached by nginx as "immutable" for 7 days, so two different
+      // reports must never share one.
       const reportsDir = "/var/www/html/cad-reports"
       const dateKey = startTime.toISOString().split("T")[0]
-      const filename = `turnout-${dateKey}.html`
+      const filename = `turnout-${dateKey}-${Date.now()}.html`
       const filepath = `${reportsDir}/${filename}`
       const publicUrl = `https://mcp.franklintn.gov/cad-reports/${filename}`
 
@@ -157,7 +187,7 @@ export const renderTurnoutReportTool = {
         content: [
           {
             type: "text" as const,
-            text: `Error rendering turnout report: ${error instanceof Error ? error.message : String(error)}`,
+            text: `Error rendering turnout report: ${describeError(error)}`,
           },
         ],
       }

@@ -10,14 +10,8 @@ export interface TurnoutReportData {
   bestResponseTime: number
   bestResponseUnit: string
   callVolumeByShift: { shift: string; count: number }[]
+  avgTurnoutByShift: { shift: string; avgTurnout: number; sampleSize: number }[]
   callTypeBreakdown: { type: string; count: number; percent: number; avgTurnout?: number }[]
-  turnoutExample?: {
-    incidentNumber: string
-    incidentType: string
-    address: string
-    time: string
-    units: { name: string; turnout: number }[]
-  }
   hotspots: {
     location: string | null
     lat: number
@@ -31,6 +25,42 @@ export interface TurnoutReportData {
     incidentType: string
     detail: string
   }[]
+  recommendations: {
+    tone: "default" | "success"
+    text: string
+  }[]
+}
+
+// Medical/behavioral-health call types that, clustered at one address, suggest a recurring
+// social-services need rather than a one-off emergency.
+const SOCIAL_SERVICES_KEYWORDS = ["overdose", "poisoning", "psych", "sick person", "seizure", "welfare"]
+
+const generateRecommendations = (data: {
+  hotspots: TurnoutReportData["hotspots"]
+  totalCalls: number
+  avgTurnoutSampleSize: number
+}): TurnoutReportData["recommendations"] => {
+  const recommendations: TurnoutReportData["recommendations"] = []
+
+  const socialServicesHotspot = data.hotspots.find(
+    (h) => h.callCount >= 3 && h.incidentTypes.some((t) => SOCIAL_SERVICES_KEYWORDS.some((kw) => t.toLowerCase().includes(kw)))
+  )
+  if (socialServicesHotspot) {
+    recommendations.push({
+      tone: "default",
+      text: `<strong>${socialServicesHotspot.location || "Recurring hotspot"}:</strong> ${socialServicesHotspot.callCount}-call pattern (${socialServicesHotspot.incidentTypes.join(", ")}) suggests an underlying social services issue. Recommend follow-up and potential referral.`,
+    })
+  }
+
+  const avlCoveragePercent = data.totalCalls > 0 ? Math.round((data.avgTurnoutSampleSize / data.totalCalls) * 100) : 0
+  if (avlCoveragePercent < 50) {
+    recommendations.push({
+      tone: "default",
+      text: `<strong>Data Retention:</strong> Only ${avlCoveragePercent}% of incidents have AVL-derived turnout data due to the 48-hour retention window. Shift-based reporting (06:00–06:00) improves capture going forward.`,
+    })
+  }
+
+  return recommendations
 }
 
 // Geographic distance in miles (haversine formula)
@@ -106,7 +136,10 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
   const startStr = formatDate(startTime)
   const endStr = formatDate(endTime)
 
-  // Query all incidents in the period
+  // Query all incidents in the period. vw_CAD_All has no per-incident "response time" or
+  // "date/time" column — the dispatch timestamp is [Response Date], and turnout/response
+  // times only exist as AVL breadcrumb data (queried separately below), matching how
+  // avl_incident_response_time computes it (first breadcrumb → first Speed>0 breadcrumb).
   const incidents = await executeQuery(
     `
     SELECT
@@ -116,12 +149,13 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
       [Address],
       [Latitude],
       [Longitude],
-      [Response Time (seconds)] AS response_time_seconds
+      [Response Date]
     FROM [claude].[vw_CAD_All]
-    WHERE [Date / Time] >= '${startStr}' AND [Date / Time] < '${endStr}'
+    WHERE [Response Date] >= '${startStr}' AND [Response Date] < '${endStr}'
+    AND [Jurisdiction] = 'Franklin FD'
     AND [Latitude] IS NOT NULL AND [Longitude] IS NOT NULL
     AND [Latitude] != 0 AND [Longitude] != 0
-    ORDER BY [Date / Time] ASC
+    ORDER BY [Response Date] ASC
     `
   )
 
@@ -132,9 +166,44 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
   // Calculate summary stats
   const totalCalls = incidents.length
 
-  // Avg turnout from AVL-tracked incidents only
-  const avlTracked = incidents.filter((i) => i.response_time_seconds && i.response_time_seconds > 0)
-  const avgTurnout = avlTracked.length > 0 ? Math.round(avlTracked.reduce((sum, i) => sum + i.response_time_seconds, 0) / avlTracked.length) : 0
+  // AVL-derived turnout (dispatch/first-breadcrumb → first movement) per unit per incident,
+  // batched across the whole period rather than one AVL call per incident. AVL retention is
+  // only ~48h, so most incidents in an older period will have none — that's expected.
+  const avlTurnouts = await executeQuery(
+    `
+    SELECT
+      [Incident Number] AS incident_number,
+      [Vehicle Name] AS unit,
+      DATEDIFF(
+        second,
+        MIN([Date / Time]),
+        MIN(CASE WHEN Speed > 0 THEN [Date / Time] END)
+      ) AS turnout_seconds
+    FROM [claude].[vw_AVL_FFD_Incident]
+    WHERE [Date / Time] >= '${startStr}' AND [Date / Time] < '${endStr}'
+    GROUP BY [Incident Number], [Vehicle Name]
+    HAVING MIN(CASE WHEN Speed > 0 THEN [Date / Time] END) IS NOT NULL
+    `
+  )
+
+  // Best (fastest) unit turnout per incident represents that incident's response time
+  const bestTurnoutByIncident = new Map<string, { seconds: number; unit: string }>()
+  avlTurnouts
+    .filter((r) => typeof r.turnout_seconds === "number" && r.turnout_seconds > 0 && r.turnout_seconds < 1800)
+    .forEach((r) => {
+      const existing = bestTurnoutByIncident.get(r.incident_number)
+      if (!existing || r.turnout_seconds < existing.seconds) {
+        bestTurnoutByIncident.set(r.incident_number, { seconds: r.turnout_seconds, unit: r.unit })
+      }
+    })
+
+  const avlTracked = incidents
+    .map((i) => ({ ...i, avlTurnout: bestTurnoutByIncident.get(i["Incident Number"]) }))
+    .filter((i) => i.avlTurnout !== undefined)
+  const avgTurnout =
+    avlTracked.length > 0
+      ? Math.round(avlTracked.reduce((sum, i) => sum + i.avlTurnout!.seconds, 0) / avlTracked.length)
+      : 0
 
   // Peak period: determine which shift had the most calls
   const shiftBoundaries = [
@@ -144,26 +213,40 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
     { label: "Night (00:00-06:00)", start: 0, end: 6 },
   ]
 
+  const inShift = (responseDate: string, shift: { start: number; end: number }) => {
+    const hour = new Date(responseDate).getHours()
+    if (shift.start < shift.end) {
+      return hour >= shift.start && hour < shift.end
+    } else {
+      return hour >= shift.start || hour < shift.end
+    }
+  }
+
   const callVolumeByShift = shiftBoundaries.map((shift) => ({
     shift: shift.label,
-    count: incidents.filter((i) => {
-      const hour = new Date(i["Date / Time"]).getHours()
-      if (shift.start < shift.end) {
-        return hour >= shift.start && hour < shift.end
-      } else {
-        return hour >= shift.start || hour < shift.end
-      }
-    }).length,
+    count: incidents.filter((i) => inShift(i["Response Date"], shift)).length,
   }))
+
+  const avgTurnoutByShift = shiftBoundaries.map((shift) => {
+    const shiftTracked = avlTracked.filter((i) => inShift(i["Response Date"], shift))
+    return {
+      shift: shift.label,
+      avgTurnout:
+        shiftTracked.length > 0
+          ? Math.round(shiftTracked.reduce((sum, i) => sum + i.avlTurnout!.seconds, 0) / shiftTracked.length)
+          : 0,
+      sampleSize: shiftTracked.length,
+    }
+  })
 
   const peakShift = callVolumeByShift.reduce((max, s) => (s.count > max.count ? s : max))
   const peakPeriodCalls = peakShift.count
   const peakPeriodPercent = Math.round((peakPeriodCalls / totalCalls) * 100)
 
-  // Best response
-  const bestResponse = avlTracked.sort((a, b) => a.response_time_seconds - b.response_time_seconds)[0]
-  const bestResponseTime = bestResponse ? bestResponse.response_time_seconds : 0
-  const bestResponseUnit = bestResponse ? "—" : "—" // Will be filled from AVL data if available
+  // Best response — fastest AVL-derived turnout across all tracked incidents in the period
+  const bestResponse = avlTracked.slice().sort((a, b) => a.avlTurnout!.seconds - b.avlTurnout!.seconds)[0]
+  const bestResponseTime = bestResponse ? bestResponse.avlTurnout!.seconds : 0
+  const bestResponseUnit = bestResponse ? bestResponse.avlTurnout!.unit : "—"
 
   // Call type breakdown
   const callTypeMap = new Map<string, { count: number; totalResponseTime: number; responseCount: number }>()
@@ -174,8 +257,9 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
     }
     const data = callTypeMap.get(type)!
     data.count++
-    if (i.response_time_seconds && i.response_time_seconds > 0) {
-      data.totalResponseTime += i.response_time_seconds
+    const turnout = bestTurnoutByIncident.get(i["Incident Number"])
+    if (turnout) {
+      data.totalResponseTime += turnout.seconds
       data.responseCount++
     }
   })
@@ -210,7 +294,7 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
     })
     .slice(0, 3) // Top 3
     .map((i) => {
-      const date = new Date(i["Date / Time"])
+      const date = new Date(i["Response Date"])
       const time = date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true })
       return {
         time,
@@ -219,6 +303,12 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
         detail: `Incident #${i["Incident Number"]}`,
       }
     })
+
+  const recommendations = generateRecommendations({
+    hotspots,
+    totalCalls,
+    avgTurnoutSampleSize: avlTracked.length,
+  })
 
   return {
     dateRange: { start: startTime, end: endTime },
@@ -230,8 +320,10 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
     bestResponseTime,
     bestResponseUnit: bestResponseUnit,
     callVolumeByShift,
+    avgTurnoutByShift,
     callTypeBreakdown,
     hotspots,
     noteworthyIncidents,
+    recommendations,
   }
 }

@@ -117,8 +117,10 @@ export const renderBreadcrumbReportTool = {
       html = html.replace(/\[TOTAL_BREADCRUMBS\]/g, input.totalBreadcrumbs)
       html = html.replace(/\[TOTAL_APPARATUS\]/g, input.totalApparatus)
 
-      // Safeguard: Remove any remaining unreplaced placeholders (e.g., [Last, First Middle] if crew data missing)
-      html = html.replace(/\[[^\]]*\]/g, "")
+      // Safeguard: Remove any remaining unreplaced placeholders. Matches only all-caps
+      // [PLACEHOLDER_TOKEN] identifiers, not arbitrary bracketed content, so it can't
+      // accidentally strip legitimate bracketed text elsewhere in the template.
+      html = html.replace(/\[[A-Z_][A-Z0-9_]*\]/g, "")
 
       // Parse timeline events and replace
       let timelineHtml = ""

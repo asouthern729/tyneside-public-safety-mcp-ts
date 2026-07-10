@@ -25,7 +25,6 @@ export const cadTopCallTypesTool = {
         `
         SELECT TOP ${ topLimit }
           [Incident Type],
-          [Agency],
           COUNT(*) AS call_count
         FROM [claude].[vw_CAD_All]
         WHERE 1=1

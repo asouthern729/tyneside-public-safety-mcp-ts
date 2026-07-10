@@ -22,6 +22,7 @@ tools:
   - list_problem_types
   - list_jurisdictions
   - cad_neris_join
+  - render_turnout_report
 ---
 
 # CAD Operations Skill
@@ -287,6 +288,23 @@ Join CAD and NERIS incident data using timestamp-based matching, for **historica
 **⚠️ Not for recent or real-time incidents:** NERIS records are created *after the fact*, during fire department intake/reporting — they can lag dispatch by hours to days. With the default `includeUnmatched: false`, an incident that dispatched minutes or hours ago will not appear here even though it's a valid, active CAD incident. **For "recent," "today," "last 24 hours," or "most recent incident" queries, always use `cad_incident_search` first.** Reach for `cad_neris_join` only when the user explicitly wants NERIS-enriched fields (RMS narrative, submission status, etc.) or is analyzing a historical period where NERIS matching has had time to complete.
 
 **If this tool says "no NERIS-matched incidents" but mentions unmatched CAD incidents exist:** that is not a dead end — it means the CAD data is there but too recent to have a NERIS match. Immediately follow up with `cad_incident_search` (or retry with `includeUnmatched: true`) rather than reporting "no results" to the user.
+
+### 12. `render_turnout_report`
+Generate and publish a daily turnout analysis report covering one fire-department day (06:00–06:00, not midnight-to-midnight). Aggregates call volume and avg turnout by time-of-day shift, call-type breakdown, geographic hotspot clustering, and rule-based observations, then publishes an HTML report and returns a shareable URL.
+
+**Use cases:**
+- "Generate today's turnout report"
+- "Build a daily analysis report for yesterday"
+
+**Parameters:**
+- `datePreset` (required): `"today"` (06:00 today → 06:00 tomorrow) or `"yesterday"` (06:00 yesterday → 06:00 today)
+
+**What it does under the hood** (for context if debugging or extending it — this tool pulls its own data, no manual query assembly needed):
+- Queries `vw_CAD_All`, filtered to `[Jurisdiction] = 'Franklin FD'`, for all incidents in the 24-hour window (dispatch timestamp is `[Response Date]` — this view has no `[Date / Time]` or per-incident response-time column, that's a common mistake) to compute total calls, call-type breakdown, shift-based call volume, and geographic hotspot clusters (incidents within 0.5 miles of each other)
+- Avg turnout (both the summary-grid figure and the per-shift "By Time of Day" turnout chart) / best response come from real AVL breadcrumb data, not a CAD column: a single batched query against `vw_AVL_FFD_Incident` for the whole period computes each unit's turnout as `DATEDIFF(second, first breadcrumb, first Speed>0 breadcrumb)` per incident (same method as `avl_incident_response_time`, just aggregated across every incident at once instead of one call per incident) — incidents with no AVL data in the period (48h retention window) simply don't contribute, so most rows/shifts in an older period will show `—`/a gap in the chart, that's expected, not a bug
+- Generates rule-based observations (recurring medical/behavioral-health hotspots, AVL data-retention coverage) — if no rule fires, the section is omitted
+
+**Output:** Publishes to a public URL (e.g., `https://mcp.franklintn.gov/cad-reports/turnout-2026-07-08-1720627200000.html`, timestamped so re-running for the same day never overwrites a prior report) and auto-deletes after 7 days — same pattern as `render_breadcrumb_report`.
 
 ---
 
