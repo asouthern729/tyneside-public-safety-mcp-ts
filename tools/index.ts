@@ -12,7 +12,7 @@ export { listCapabilitiesTool } from "./capabilities-lookup"
 export { listNerisIncidentsTool } from "./neris/listIncidents"
 export { getNerisIncidentTool } from "./neris/getIncident"
 
-export { cadCallVolumeTool, cadCallsByHourTool, cadCallsByDayOfWeekTool, cadTopCallTypesTool, cadIncidentSearchTool, cadIncidentActivityLogTool, cadQueryTool, cadUnitCapabilitiesTool, cadCapabilityUnitsTool } from "./cad"
+export { cadCallVolumeTool, cadCallsByHourTool, cadCallsByDayOfWeekTool, cadTopCallTypesTool, cadIncidentSearchTool, cadIncidentActivityLogTool, cadQueryTool, cadUnitCapabilitiesTool, cadCapabilityUnitsTool, renderTurnoutReportTool } from "./cad"
 
 export { cadNerisJoinTool } from "./combined"
 
@@ -41,6 +41,7 @@ import {
   cadQueryTool,
   cadUnitCapabilitiesTool,
   cadCapabilityUnitsTool,
+  renderTurnoutReportTool,
   cadNerisJoinTool,
   avlUnitMovementStartTool,
   avlUnitTrackTool,
@@ -72,6 +73,7 @@ export default [
   cadQueryTool,
   cadUnitCapabilitiesTool,
   cadCapabilityUnitsTool,
+  renderTurnoutReportTool,
   cadNerisJoinTool,
   avlUnitMovementStartTool,
   avlUnitTrackTool,
