@@ -124,19 +124,22 @@ Search and analyze incidents with a lightweight column set optimized for large r
 - "Show all fire calls in the last 30 days with response times"
 - "List all violent crime incidents in June"
 - "Find all incidents at a specific address"
+- "Get recent structure fires" / "medical calls last 7 days" (casual phrasing, abbreviations, typos)
 
 **Parameters:**
 - `startDate` (optional): Start date (YYYY-MM-DD) — required unless `datePreset` is used
 - `endDate` (optional): End date (YYYY-MM-DD) — required unless `datePreset` is used
 - `datePreset` (optional): Quick date filter — `"last24h"`, `"last7d"`, or `"last30d"`. Takes precedence over `startDate`/`endDate` when provided.
-- `incidentType` (optional): Filter by incident type (partial match, case-insensitive). Use `list_incident_types` to see valid values.
-- `problem` (optional): Filter by problem code (partial match). Use `list_problem_types` to see valid values.
-- `jurisdiction` (optional): Filter by jurisdiction/department (exact match). Use `list_jurisdictions` to see valid values.
+- `incidentType` (optional): Fuzzy-matched against known incident types (e.g., "struct fire", "structer fire", "medical" all resolve to the correct DB value(s)). A generic term matching multiple DB values (e.g. "structure fire" → Structure Fire Commercial, Chimney, Residential) filters on **all** of them, not just the closest one — don't assume only the single "best" match applies. Falls back to a partial `LIKE` match if nothing scores above the 65% confidence threshold. Use `list_incident_types` to see valid values.
+- `problem` (optional): Fuzzy-matched against known problem codes the same way as `incidentType` (all qualifying matches, same partial-match fallback). Use `list_problem_types` to see valid values.
+- `jurisdiction` (optional): Fuzzy-matched against known jurisdictions (e.g., "Franklin Fire" → "Franklin FD"). Unlike `incidentType`/`problem`, only the single best-scoring match is used, since jurisdictions are distinct departments rather than subcategories of one concept — matching every value above the threshold could pull in an unrelated department (e.g. "Franklin Fire" partially resembles "FRANKLIN PD" too). Falls back to exact match if nothing scores above threshold. Use `list_jurisdictions` to see valid values.
 - `agency` (optional): Filter by agency type ("FIRE" or "LAW")
 - `disposition` (optional): Filter by disposition (partial match)
 - `limit` (optional): Number of rows to return 
   - **Default: 400 rows** (used if not specified)
   - **Maximum allowed: 2,000 rows** (can request up to 2000 for large datasets)
+
+**Fuzzy matching behavior:** When `incidentType`, `problem`, or `jurisdiction` is provided, the result header includes a line showing what it matched to and the confidence score, e.g. `Incident Type Fuzzy Match: "struct fire" → "Structure Fire Commercial" (86%), "Structure Fire Chimney" (81%)`. If no fuzzy match clears the threshold, the header instead says a fallback was used. Always check this line when interpreting results — it tells you whether the filter matched what the user actually meant, and for `incidentType`/`problem` it may list several matched values, not just one.
 
 **Output:** Lightweight table with 12 columns:
 - Incident Number
@@ -423,7 +426,7 @@ When analyzing CAD data:
 
 13. **No write access** — All tools are SELECT-only; CAD data is read-only for analysis
 
-14. **Confirm values before filtering** — When a user's incident type, problem code, or jurisdiction filter doesn't return expected results, call `list_incident_types`, `list_problem_types`, or `list_jurisdictions` to check exact spelling/casing before assuming no data exists.
+14. **Confirm values before filtering** — `incidentType`, `problem`, and `jurisdiction` on `cad_incident_search` are all fuzzy-matched, so exact spelling usually isn't required. If results still look off, call `list_incident_types`, `list_problem_types`, or `list_jurisdictions` to check valid values before assuming no data exists.
 
 15. **Use `datePreset` for quick relative-date queries** — For "last 24 hours", "last 7 days", or "last 30 days" requests, pass `datePreset` to `cad_incident_search` instead of computing `startDate`/`endDate` manually.
 

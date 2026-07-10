@@ -1,68 +1,39 @@
-import { executeQuery } from "../mssql/connection"
-import { findBestFuzzyMatch, findFuzzyMatches } from "../../utils/fuzzyMatch"
+import { findFuzzyMatches } from "../../utils/fuzzyMatch"
+import { getIncidentTypes, getProblemTypes, getJurisdictions } from "./cachedLookups"
 
-let cachedIncidentTypes: string[] | null = null
-let cacheTimestamp: number = 0
-const CACHE_TTL = 6 * 60 * 60 * 1000 // 6 hours in milliseconds
+export interface FuzzyMatchResult {
+  // All values scoring at or above the threshold, best first. A single generic
+  // term (e.g. "structure fire") can legitimately match several DB values
+  // (Structure Fire Commercial, Structure Fire Chimney, ...) — callers should
+  // filter on all of `matches`, not just the top one, or they'll silently drop
+  // real incidents that happen to be a different variant than the "best" match.
+  matches: Array<{ value: string; score: number }>
+  usedFallback: boolean
+}
 
-/**
- * Get all incident types from cache or database.
- * Maintains a 6-hour cache to minimize queries.
- */
-export const getIncidentTypes = async (): Promise<string[]> => {
-  const now = Date.now()
-  if (cachedIncidentTypes && now - cacheTimestamp < CACHE_TTL) {
-    return cachedIncidentTypes
+const fuzzyMatch = async (userInput: string, candidates: string[], threshold: number): Promise<FuzzyMatchResult> => {
+  // Try exact match first (case-insensitive)
+  const exactMatch = candidates.find((c) => c.toLowerCase() === userInput.toLowerCase())
+  if (exactMatch) {
+    return { matches: [{ value: exactMatch, score: 1.0 }], usedFallback: false }
   }
 
-  try {
-    const results = await executeQuery(`
-      SELECT DISTINCT [Incident Type]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Incident Type] IS NOT NULL AND [Incident Type] != ''
-      ORDER BY [Incident Type] ASC
-    `)
+  const qualifying = findFuzzyMatches(userInput, candidates, threshold).map((item) => ({
+    value: item.candidate,
+    score: parseFloat(item.score.toFixed(2)),
+  }))
 
-    cachedIncidentTypes = results.map((row) => row["Incident Type"]).filter(Boolean)
-    cacheTimestamp = now
-    return cachedIncidentTypes
-  } catch (error) {
-    console.error("Error fetching incident types:", error)
-    throw error
-  }
+  return { matches: qualifying, usedFallback: qualifying.length === 0 }
 }
 
 /**
- * Find the best fuzzy match for a user input incident type.
- * Returns the matched incident type string (in exact DB format) or null.
+ * Find all fuzzy-matching incident types for a user input, in exact DB format.
  * Threshold of 0.65 is reasonable for catching typos while avoiding false positives.
  */
-export const fuzzyMatchIncidentType = async (
-  userInput: string,
-  threshold: number = 0.65
-): Promise<{ matched: string | null; score: number; candidates: Array<{ type: string; score: number }> }> => {
+export const fuzzyMatchIncidentType = async (userInput: string, threshold: number = 0.65): Promise<FuzzyMatchResult> => {
   try {
     const allTypes = await getIncidentTypes()
-
-    // Try exact match first (case-insensitive)
-    const exactMatch = allTypes.find((t) => t.toLowerCase() === userInput.toLowerCase())
-    if (exactMatch) {
-      return { matched: exactMatch, score: 1.0, candidates: [] }
-    }
-
-    // Try fuzzy match
-    const best = findBestFuzzyMatch(userInput, allTypes, threshold)
-
-    // Also get top 3 candidates for diagnostics
-    const topCandidates = findFuzzyMatches(userInput, allTypes, threshold * 0.9)
-      .slice(0, 3)
-      .map((item) => ({ type: item.candidate, score: parseFloat(item.score.toFixed(2)) }))
-
-    return {
-      matched: best.match,
-      score: parseFloat(best.score.toFixed(2)),
-      candidates: topCandidates,
-    }
+    return await fuzzyMatch(userInput, allTypes, threshold)
   } catch (error) {
     console.error("Error in fuzzyMatchIncidentType:", error)
     throw error
@@ -72,56 +43,25 @@ export const fuzzyMatchIncidentType = async (
 /**
  * Similar fuzzy matcher for problem codes.
  */
-let cachedProblemTypes: string[] | null = null
-let problemCacheTimestamp: number = 0
-
-export const getProblemTypes = async (): Promise<string[]> => {
-  const now = Date.now()
-  if (cachedProblemTypes && now - problemCacheTimestamp < CACHE_TTL) {
-    return cachedProblemTypes
-  }
-
+export const fuzzyMatchProblem = async (userInput: string, threshold: number = 0.65): Promise<FuzzyMatchResult> => {
   try {
-    const results = await executeQuery(`
-      SELECT DISTINCT [Problem]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Problem] IS NOT NULL AND [Problem] != ''
-      ORDER BY [Problem] ASC
-    `)
-
-    cachedProblemTypes = results.map((row) => row["Problem"]).filter(Boolean)
-    problemCacheTimestamp = now
-    return cachedProblemTypes
+    const allProblems = await getProblemTypes()
+    return await fuzzyMatch(userInput, allProblems, threshold)
   } catch (error) {
-    console.error("Error fetching problem types:", error)
+    console.error("Error in fuzzyMatchProblem:", error)
     throw error
   }
 }
 
-export const fuzzyMatchProblem = async (
-  userInput: string,
-  threshold: number = 0.65
-): Promise<{ matched: string | null; score: number; candidates: Array<{ type: string; score: number }> }> => {
+/**
+ * Similar fuzzy matcher for jurisdictions (e.g. "Franklin Fire" -> "Franklin FD").
+ */
+export const fuzzyMatchJurisdiction = async (userInput: string, threshold: number = 0.65): Promise<FuzzyMatchResult> => {
   try {
-    const allProblems = await getProblemTypes()
-
-    const exactMatch = allProblems.find((p) => p.toLowerCase() === userInput.toLowerCase())
-    if (exactMatch) {
-      return { matched: exactMatch, score: 1.0, candidates: [] }
-    }
-
-    const best = findBestFuzzyMatch(userInput, allProblems, threshold)
-    const topCandidates = findFuzzyMatches(userInput, allProblems, threshold * 0.9)
-      .slice(0, 3)
-      .map((item) => ({ type: item.candidate, score: parseFloat(item.score.toFixed(2)) }))
-
-    return {
-      matched: best.match,
-      score: parseFloat(best.score.toFixed(2)),
-      candidates: topCandidates,
-    }
+    const allJurisdictions = await getJurisdictions()
+    return await fuzzyMatch(userInput, allJurisdictions, threshold)
   } catch (error) {
-    console.error("Error in fuzzyMatchProblem:", error)
+    console.error("Error in fuzzyMatchJurisdiction:", error)
     throw error
   }
 }

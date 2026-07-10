@@ -34,16 +34,69 @@ export const levenshteinDistance = (a: string, b: string): number => {
   return matrix[bLen][aLen]
 }
 
+// Strip non-alphanumerics and naively de-pluralize so "fires" lines up with "fire".
+const tokenize = (s: string): string[] =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w))
+
+/**
+ * Compare two strings word-by-word instead of as one long string, so a typo or
+ * abbreviation in one word isn't diluted (or drowned out) by unrelated length in
+ * other words — e.g. "strct fires" vs "Structure Fire Commercial" should score on
+ * how well "strct"~"structure" and "fires"~"fire" match, not on the fact that
+ * "Commercial" makes the whole candidate string much longer than the input.
+ * Each input token is matched against its best-scoring candidate token, then
+ * averaged, so tokens present in the candidate but not the input (like
+ * "Commercial") don't drag the score down.
+ */
+const tokenSimilarity = (a: string, b: string): number => {
+  const tokensA = tokenize(a)
+  const tokensB = tokenize(b)
+  if (tokensA.length === 0 || tokensB.length === 0) return 0
+
+  const perTokenBest = tokensA.map((ta) => {
+    let best = 0
+    for (const tb of tokensB) {
+      const dist = levenshteinDistance(ta, tb)
+      const maxLen = Math.max(ta.length, tb.length)
+      let score = maxLen === 0 ? 1 : 1 - dist / maxLen
+      if (ta.length > 0 && tb.length > 0 && (ta.includes(tb) || tb.includes(ta))) {
+        const minLen = Math.min(ta.length, tb.length)
+        score = Math.max(score, 0.7 + 0.3 * (minLen / maxLen))
+      }
+      if (score > best) best = score
+    }
+    return best
+  })
+
+  return perTokenBest.reduce((sum, s) => sum + s, 0) / perTokenBest.length
+}
+
 /**
  * Calculate similarity score (0 to 1) between two strings.
- * Higher score = more similar.
- * Formula: 1 - (levenshteinDistance / maxLength)
+ * Higher score = more similar. Combines a whole-string Levenshtein ratio
+ * (boosted for substring/abbreviation containment) with a token-level
+ * comparison, taking whichever scores higher — the whole-string check handles
+ * single-word abbreviations well, the token check handles multi-word typos and
+ * candidates with extra qualifier words.
  */
 export const calculateSimilarity = (a: string, b: string): number => {
   const distance = levenshteinDistance(a, b)
   const maxLen = Math.max(a.length, b.length)
-  if (maxLen === 0) return 1
-  return 1 - distance / maxLen
+  let score = maxLen === 0 ? 1 : 1 - distance / maxLen
+
+  const aLower = a.toLowerCase()
+  const bLower = b.toLowerCase()
+  if (aLower.length > 0 && bLower.length > 0 && (aLower.includes(bLower) || bLower.includes(aLower))) {
+    const minLen = Math.min(a.length, b.length)
+    score = Math.max(score, 0.7 + 0.3 * (minLen / maxLen))
+  }
+
+  return Math.max(score, tokenSimilarity(a, b))
 }
 
 /**
@@ -60,17 +113,17 @@ export const findBestFuzzyMatch = (
   }
 
   let bestMatch = null
-  let bestScore = threshold
+  let bestScore = -Infinity
 
   for (const candidate of candidates) {
     const score = calculateSimilarity(userInput, candidate)
-    if (score > bestScore) {
+    if (score >= threshold && score > bestScore) {
       bestScore = score
       bestMatch = candidate
     }
   }
 
-  return { match: bestMatch, score: bestScore }
+  return { match: bestMatch, score: bestMatch ? bestScore : 0 }
 }
 
 /**
