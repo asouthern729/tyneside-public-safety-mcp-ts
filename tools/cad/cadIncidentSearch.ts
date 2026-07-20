@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { fuzzyMatchIncidentType, fuzzyMatchProblem, fuzzyMatchJurisdiction } from "../incident-lookup/incidentTypeMatcher"
 import { z } from "zod"
 
@@ -79,10 +79,11 @@ export const cadIncidentSearchTool = {
 
       const maxLimit = Math.min(Math.max(limit, 1), 2000)
 
-      // Build WHERE clause filters
+      // Build WHERE clause filters as parameterized placeholders
+      const params: any[] = [`${ resolvedStartDate } 00:00:00`, `${ resolvedEndDate } 23:59:59`]
       const filters: string[] = [
-        `[Response Date] >= '${ resolvedStartDate } 00:00:00'`,
-        `[Response Date] < '${ resolvedEndDate } 23:59:59'`,
+        `response_date >= $1`,
+        `response_date < $2`,
       ]
 
       // Fuzzy match incident type — a generic term can match several DB values
@@ -93,13 +94,17 @@ export const cadIncidentSearchTool = {
         const incidentTypeMatch = await fuzzyMatchIncidentType(incidentType, 0.65)
 
         if (incidentTypeMatch.matches.length > 0) {
-          const values = incidentTypeMatch.matches.map((m) => `'${ m.value.replace(/'/g, "''") }'`).join(", ")
-          filters.push(`[Incident Type] IN (${ values })`)
+          const placeholders = incidentTypeMatch.matches.map((m) => {
+            params.push(m.value)
+            return `$${ params.length }`
+          })
+          filters.push(`incident_type IN (${ placeholders.join(", ") })`)
           const summary = incidentTypeMatch.matches.map((m) => `"${ m.value }" (${ (m.score * 100).toFixed(0) }%)`).join(", ")
           incidentTypeMatchInfo = `\nIncident Type Fuzzy Match: "${ incidentType }" → ${ summary }\n`
         } else {
           // Fallback to partial match if fuzzy fails
-          filters.push(`[Incident Type] LIKE '%${ incidentType.replace(/'/g, "''") }%'`)
+          params.push(`%${ incidentType }%`)
+          filters.push(`incident_type ILIKE $${ params.length }`)
           incidentTypeMatchInfo = `\nIncident Type: No fuzzy match found for "${ incidentType }", using partial match fallback.\n`
         }
       }
@@ -110,13 +115,17 @@ export const cadIncidentSearchTool = {
         const problemMatch = await fuzzyMatchProblem(problem, 0.65)
 
         if (problemMatch.matches.length > 0) {
-          const values = problemMatch.matches.map((m) => `'${ m.value.replace(/'/g, "''") }'`).join(", ")
-          filters.push(`[Problem] IN (${ values })`)
+          const placeholders = problemMatch.matches.map((m) => {
+            params.push(m.value)
+            return `$${ params.length }`
+          })
+          filters.push(`problem IN (${ placeholders.join(", ") })`)
           const summary = problemMatch.matches.map((m) => `"${ m.value }" (${ (m.score * 100).toFixed(0) }%)`).join(", ")
           problemMatchInfo = `\nProblem Code Fuzzy Match: "${ problem }" → ${ summary }\n`
         } else {
           // Fallback to partial match if fuzzy fails
-          filters.push(`[Problem] LIKE '%${ problem.replace(/'/g, "''") }%'`)
+          params.push(`%${ problem }%`)
+          filters.push(`problem ILIKE $${ params.length }`)
           problemMatchInfo = `\nProblem Code: No fuzzy match found for "${ problem }", using partial match fallback.\n`
         }
       }
@@ -132,42 +141,49 @@ export const cadIncidentSearchTool = {
         const bestMatch = jurisdictionMatch.matches[0]
 
         if (bestMatch) {
-          filters.push(`[Jurisdiction] = '${ bestMatch.value.replace(/'/g, "''") }'`)
+          params.push(bestMatch.value)
+          filters.push(`jurisdiction = $${ params.length }`)
           jurisdictionMatchInfo = `\nJurisdiction Fuzzy Match: "${ jurisdiction }" → "${ bestMatch.value }" (confidence: ${ (bestMatch.score * 100).toFixed(0) }%)\n`
         } else {
           // Fallback to exact match if fuzzy fails (jurisdiction values are well-defined codes/names)
-          filters.push(`[Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'`)
+          params.push(jurisdiction)
+          filters.push(`jurisdiction = $${ params.length }`)
           jurisdictionMatchInfo = `\nJurisdiction: No fuzzy match found for "${ jurisdiction }", using exact match fallback.\n`
         }
       }
       if (agency) {
-        filters.push(`[Agency] = '${ agency.replace(/'/g, "''") }'`)
+        params.push(agency)
+        filters.push(`agency = $${ params.length }`)
       }
       if (disposition) {
-        filters.push(`[Disposition] LIKE '%${ disposition.replace(/'/g, "''") }%'`)
+        params.push(`%${ disposition }%`)
+        filters.push(`disposition ILIKE $${ params.length }`)
       }
 
       const whereClause = filters.join(" AND ")
+      params.push(maxLimit)
 
       const results = await executeQuery(
         `
-        SELECT TOP ${ maxLimit }
-          [Incident Number],
-          CAST([Response Date] AS DATE) AS incident_date,
-          DATEPART(HOUR, [Response Date]) AS hour_of_day,
-          [Incident Type],
-          [Problem],
-          [Address],
-          [Jurisdiction],
-          [Agency],
-          [Disposition],
-          CAST(DATEDIFF(SECOND, [Phone Pick Up Time], [First Unit Arrived Time]) / 60.0 AS DECIMAL(10, 1)) AS response_minutes,
-          [Latitude],
-          [Longitude]
-        FROM [claude].[vw_CAD_All]
+        SELECT
+          incident_number,
+          response_date::date AS incident_date,
+          EXTRACT(HOUR FROM response_date)::int AS hour_of_day,
+          incident_type,
+          problem,
+          address,
+          jurisdiction,
+          agency,
+          disposition,
+          ROUND(EXTRACT(EPOCH FROM (first_unit_arrived_time - phone_pick_up_time)) / 60.0, 1) AS response_minutes,
+          latitude,
+          longitude
+        FROM cad
         WHERE ${ whereClause }
-        ORDER BY [Response Date] DESC
-        `
+        ORDER BY response_date DESC
+        LIMIT $${ params.length }
+        `,
+        params
       )
 
       if (results.length === 0) {

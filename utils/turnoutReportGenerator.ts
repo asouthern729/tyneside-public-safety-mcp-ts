@@ -1,4 +1,4 @@
-import { executeQuery } from "../tools/mssql/connection"
+import { executeQuery } from "../tools/postgres/connection"
 
 export interface TurnoutReportData {
   dateRange: { start: Date; end: Date }
@@ -56,7 +56,7 @@ const generateRecommendations = (data: {
   if (avlCoveragePercent < 50) {
     recommendations.push({
       tone: "default",
-      text: `<strong>Data Retention:</strong> Only ${avlCoveragePercent}% of incidents have AVL-derived turnout data due to the 48-hour retention window. Shift-based reporting (06:00–06:00) improves capture going forward.`,
+      text: `<strong>Data Retention:</strong> Only ${avlCoveragePercent}% of incidents have AVL-derived turnout data due to the retention window. Shift-based reporting (06:00–06:00) improves capture going forward.`,
     })
   }
 
@@ -136,27 +136,28 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
   const startStr = formatDate(startTime)
   const endStr = formatDate(endTime)
 
-  // Query all incidents in the period. vw_CAD_All has no per-incident "response time" or
-  // "date/time" column — the dispatch timestamp is [Response Date], and turnout/response
-  // times only exist as AVL breadcrumb data (queried separately below), matching how
-  // avl_incident_response_time computes it (first breadcrumb → first Speed>0 breadcrumb).
+  // Query all incidents in the period. The cad table has no per-incident "response time"
+  // column — the dispatch timestamp is response_date; turnout/response times only exist
+  // as AVL breadcrumb data (queried separately below), matching how
+  // avl_incident_response_time computes it (first breadcrumb → first speed>0 breadcrumb).
   const incidents = await executeQuery(
     `
     SELECT
-      [Incident Number],
-      [Incident Type],
-      [Problem],
-      [Address],
-      [Latitude],
-      [Longitude],
-      [Response Date]
-    FROM [claude].[vw_CAD_All]
-    WHERE [Response Date] >= '${startStr}' AND [Response Date] < '${endStr}'
-    AND [Jurisdiction] = 'Franklin FD'
-    AND [Latitude] IS NOT NULL AND [Longitude] IS NOT NULL
-    AND [Latitude] != 0 AND [Longitude] != 0
-    ORDER BY [Response Date] ASC
-    `
+      incident_number,
+      incident_type,
+      problem,
+      address,
+      latitude,
+      longitude,
+      response_date
+    FROM cad
+    WHERE response_date >= $1 AND response_date < $2
+      AND jurisdiction = 'Franklin FD'
+      AND latitude IS NOT NULL AND longitude IS NOT NULL
+      AND latitude != 0 AND longitude != 0
+    ORDER BY response_date ASC
+    `,
+    [startStr, endStr]
   )
 
   if (incidents.length === 0) {
@@ -168,22 +169,20 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
 
   // AVL-derived turnout (dispatch/first-breadcrumb → first movement) per unit per incident,
   // batched across the whole period rather than one AVL call per incident. AVL retention is
-  // only ~48h, so most incidents in an older period will have none — that's expected.
+  // limited, so most incidents in an older period will have none — that's expected.
   const avlTurnouts = await executeQuery(
     `
     SELECT
-      [Incident Number] AS incident_number,
-      [Vehicle Name] AS unit,
-      DATEDIFF(
-        second,
-        MIN([Date / Time]),
-        MIN(CASE WHEN Speed > 0 THEN [Date / Time] END)
-      ) AS turnout_seconds
-    FROM [claude].[vw_AVL_FFD_Incident]
-    WHERE [Date / Time] >= '${startStr}' AND [Date / Time] < '${endStr}'
-    GROUP BY [Incident Number], [Vehicle Name]
-    HAVING MIN(CASE WHEN Speed > 0 THEN [Date / Time] END) IS NOT NULL
-    `
+      incident_number,
+      vehicle_name AS unit,
+      EXTRACT(EPOCH FROM (MIN(CASE WHEN speed > 0 THEN date_time END) - MIN(date_time)))::int AS turnout_seconds
+    FROM avl
+    WHERE jurisdiction = 'Franklin FD'
+      AND date_time >= $1 AND date_time < $2
+    GROUP BY incident_number, vehicle_name
+    HAVING MIN(CASE WHEN speed > 0 THEN date_time END) IS NOT NULL
+    `,
+    [startStr, endStr]
   )
 
   // Best (fastest) unit turnout per incident represents that incident's response time
@@ -198,7 +197,7 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
     })
 
   const avlTracked = incidents
-    .map((i) => ({ ...i, avlTurnout: bestTurnoutByIncident.get(i["Incident Number"]) }))
+    .map((i) => ({ ...i, avlTurnout: bestTurnoutByIncident.get(i.incident_number) }))
     .filter((i) => i.avlTurnout !== undefined)
   const avgTurnout =
     avlTracked.length > 0
@@ -224,11 +223,11 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
 
   const callVolumeByShift = shiftBoundaries.map((shift) => ({
     shift: shift.label,
-    count: incidents.filter((i) => inShift(i["Response Date"], shift)).length,
+    count: incidents.filter((i) => inShift(i.response_date, shift)).length,
   }))
 
   const avgTurnoutByShift = shiftBoundaries.map((shift) => {
-    const shiftTracked = avlTracked.filter((i) => inShift(i["Response Date"], shift))
+    const shiftTracked = avlTracked.filter((i) => inShift(i.response_date, shift))
     return {
       shift: shift.label,
       avgTurnout:
@@ -251,13 +250,13 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
   // Call type breakdown
   const callTypeMap = new Map<string, { count: number; totalResponseTime: number; responseCount: number }>()
   incidents.forEach((i) => {
-    const type = i["Incident Type"] || "Unknown"
+    const type = i.incident_type || "Unknown"
     if (!callTypeMap.has(type)) {
       callTypeMap.set(type, { count: 0, totalResponseTime: 0, responseCount: 0 })
     }
     const data = callTypeMap.get(type)!
     data.count++
-    const turnout = bestTurnoutByIncident.get(i["Incident Number"])
+    const turnout = bestTurnoutByIncident.get(i.incident_number)
     if (turnout) {
       data.totalResponseTime += turnout.seconds
       data.responseCount++
@@ -275,13 +274,13 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
 
   // Geographic hotspots
   const incidentsWithCoords = incidents
-    .filter((i) => i.Latitude && i.Longitude)
+    .filter((i) => i.latitude && i.longitude)
     .map((i) => ({
-      incidentNumber: i["Incident Number"],
-      address: i.Address || "Unknown",
-      latitude: parseFloat(i.Latitude),
-      longitude: parseFloat(i.Longitude),
-      incidentType: i["Incident Type"] || "Unknown",
+      incidentNumber: i.incident_number,
+      address: i.address || "Unknown",
+      latitude: parseFloat(i.latitude),
+      longitude: parseFloat(i.longitude),
+      incidentType: i.incident_type || "Unknown",
     }))
 
   const hotspots = clusterIncidents(incidentsWithCoords)
@@ -289,18 +288,18 @@ export const generateTurnoutReportData = async (startTime: Date, endTime: Date):
   // Noteworthy incidents (structure fires, high-acuity, etc.)
   const noteworthyIncidents = incidents
     .filter((i) => {
-      const type = (i["Incident Type"] || "").toLowerCase()
+      const type = (i.incident_type || "").toLowerCase()
       return type.includes("structure fire") || type.includes("mvc") || type.includes("entrapment")
     })
     .slice(0, 3) // Top 3
     .map((i) => {
-      const date = new Date(i["Response Date"])
+      const date = new Date(i.response_date)
       const time = date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true })
       return {
         time,
-        address: i.Address || "Unknown",
-        incidentType: i["Incident Type"] || "Unknown",
-        detail: `Incident #${i["Incident Number"]}`,
+        address: i.address || "Unknown",
+        incidentType: i.incident_type || "Unknown",
+        detail: `Incident #${i.incident_number}`,
       }
     })
 

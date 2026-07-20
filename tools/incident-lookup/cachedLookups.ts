@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 
 const CACHE_TTL = 6 * 60 * 60 * 1000 // 6 hours in milliseconds
 
@@ -13,13 +13,13 @@ export const getIncidentTypes = async (): Promise<string[]> => {
 
   try {
     const results = await executeQuery(`
-      SELECT DISTINCT [Incident Type]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Incident Type] IS NOT NULL AND [Incident Type] != ''
-      ORDER BY [Incident Type] ASC
+      SELECT DISTINCT incident_type
+      FROM cad
+      WHERE incident_type IS NOT NULL AND incident_type != ''
+      ORDER BY incident_type ASC
     `)
 
-    cachedIncidentTypes = results.map((row) => row["Incident Type"]).filter(Boolean)
+    cachedIncidentTypes = results.map((row) => row.incident_type).filter(Boolean)
     incidentTypesCacheTimestamp = now
     return cachedIncidentTypes
   } catch (error) {
@@ -39,13 +39,13 @@ export const getProblemTypes = async (): Promise<string[]> => {
 
   try {
     const results = await executeQuery(`
-      SELECT DISTINCT [Problem]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Problem] IS NOT NULL AND [Problem] != ''
-      ORDER BY [Problem] ASC
+      SELECT DISTINCT problem
+      FROM cad
+      WHERE problem IS NOT NULL AND problem != ''
+      ORDER BY problem ASC
     `)
 
-    cachedProblemTypes = results.map((row) => row["Problem"]).filter(Boolean)
+    cachedProblemTypes = results.map((row) => row.problem).filter(Boolean)
     problemTypesCacheTimestamp = now
     return cachedProblemTypes
   } catch (error) {
@@ -65,13 +65,13 @@ export const getJurisdictions = async (): Promise<string[]> => {
 
   try {
     const results = await executeQuery(`
-      SELECT DISTINCT [Jurisdiction]
-      FROM [claude].[vw_CAD_All]
-      WHERE [Jurisdiction] IS NOT NULL AND [Jurisdiction] != ''
-      ORDER BY [Jurisdiction] ASC
+      SELECT DISTINCT jurisdiction
+      FROM cad
+      WHERE jurisdiction IS NOT NULL AND jurisdiction != ''
+      ORDER BY jurisdiction ASC
     `)
 
-    cachedJurisdictions = results.map((row) => row["Jurisdiction"]).filter(Boolean)
+    cachedJurisdictions = results.map((row) => row.jurisdiction).filter(Boolean)
     jurisdictionsCacheTimestamp = now
     return cachedJurisdictions
   } catch (error) {

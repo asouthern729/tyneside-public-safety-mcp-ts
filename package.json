@@ -20,15 +20,15 @@
     "express": "^5.2.1",
     "jimp": "^1.6.1",
     "leaflet": "^1.9.4",
+    "pg": "^8.16.3",
     "puppeteer": "^25.0.4",
-    "tedious": "^19.2.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^25.5.2",
-    "@types/tedious": "^4.0.14",
+    "@types/pg": "^8.15.5",
     "nodemon": "^3.1.14",
     "tsc-alias": "^1.8.16",
     "tsx": "^4.21.0",

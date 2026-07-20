@@ -1,46 +1,40 @@
-import { executeQuery, ServerKey } from "./connection"
+import { executeQuery as dbExecuteQuery } from "./connection"
 import { z } from "zod"
 
-export const getTablePreviewTool = {
-  name: "get_table_preview",
-  description: "Get sample rows from a table to preview its data",
+export const executeQueryTool = {
+  name: "execute_query",
+  description: "Execute a SQL query against the Postgres database",
   inputSchema: z.object({
-    table: z.string().describe("Table name"),
-    limit: z.number().describe("Number of rows to preview (default: 5)").optional(),
-    serverKey: z.enum(["cad"]).optional().describe("Database server key (default: 'cad')"),
+    sql: z.string().describe("SQL query to execute"),
+    limit: z.number().optional().describe("Maximum number of rows to return (default: 500, max: 10000)"),
   }),
-  handler: (async ({
-    table,
-    limit = 5,
-    serverKey = "cad",
-  }: {
-    table: string
-    limit?: number
-    serverKey?: string
-  }) => {
+  handler: (async ({ sql, limit = 500 }: { sql: string; limit?: number }) => {
     try {
-      const rows = await executeQuery(
-        `SELECT TOP ${ Math.min(limit, 100) } * FROM [${ table }]`,
-        serverKey as ServerKey
-      )
+      const maxLimit = Math.min(Math.max(limit, 1), 10000)
+      const trimmedSql = sql.trim().replace(/;+\s*$/, "")
+      const hasLimitOrOffset = /\b(LIMIT|OFFSET)\b/i.test(trimmedSql)
+      const limitedSql = hasLimitOrOffset ?
+        trimmedSql :
+        `${ trimmedSql } LIMIT ${ maxLimit }`
+      const results = await dbExecuteQuery(limitedSql)
 
-      if(rows.length === 0) {
+      if(results.length === 0) {
         return {
           content: [
             {
               type: "text" as const,
-              text: `Table ${ table } is empty.`,
+              text: "Query executed successfully. No results returned.",
             },
           ],
         }
       }
 
-      const table_str = resultsToTable(rows)
+      const table = resultsToTable(results)
       return {
         content: [
           {
             type: "text" as const,
-            text: `Preview of ${ table } (${ rows.length } rows):\n${ table_str }`,
+            text: table,
           },
         ],
       }
@@ -49,7 +43,7 @@ export const getTablePreviewTool = {
         content: [
           {
             type: "text" as const,
-            text: `Error previewing table: ${ error instanceof Error ? error.message : String(error) }`,
+            text: `Error executing query: ${ error instanceof Error ? error.message : String(error) }`,
           },
         ],
       }

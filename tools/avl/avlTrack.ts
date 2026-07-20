@@ -1,84 +1,79 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { fuzzyMatchUnit } from "../avl-lookup/unitMatcher"
 import { z } from "zod"
 
-export const avlIncidentTrackTool = {
-  name: "avl_incident_track",
-  description: "Retrieve the complete breadcrumb trail (all AVL GPS pings) for one or more units on a specific incident with fuzzy unit name matching. Accepts natural language input like 'ladder 5' or 'engine 2' — automatically matches to correct unit IDs. Sorted by time. Works with incident-aware views. Useful for replaying unit movement and computing travel elapsed time.",
+export const avlTrackTool = {
+  name: "avl_track",
+  description: "Retrieve the complete breadcrumb trail (all AVL GPS pings) for one or more units on a specific incident, with fuzzy unit name matching. Accepts natural language input like 'ladder 5' or 'engine 2' — automatically matches to correct unit IDs. Sorted by time. Useful for replaying unit movement and computing travel elapsed time.",
   inputSchema: z.object({
-    jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
-    incidentNumber: z.string().describe("Incident Number (varchar format, e.g. '2605128269') — do not parse as integer"),
-    unit: z.string().optional().describe("Filter to a specific unit with fuzzy matching (e.g., 'ladder 5', 'engine 2', 'E2', 'E2FK'). Omit to show all units."),
+    incidentNumber: z.string().describe("CAD/AVL incident number (varchar, e.g. '2605128269')"),
+    jurisdiction: z.string().optional().describe("Optional: filter to a specific jurisdiction (e.g., 'Franklin FD', 'FKPD')"),
+    unit: z.string().optional().describe("Filter to a specific unit with fuzzy matching (e.g., 'ladder 5', 'truck 2', 'E2', 'L5FK'). Omit to show all units."),
     limit: z.number().optional().describe("Maximum number of breadcrumb records to return (default: 500, max: 5000)"),
   }),
   handler: (async ({
-    jurisdiction,
     incidentNumber,
+    jurisdiction,
     unit,
     limit = 500,
   }: {
-    jurisdiction: string
     incidentNumber: string
+    jurisdiction?: string
     unit?: string
     limit?: number
   }) => {
     try {
-      const viewMap: Record<string, string> = {
-        "Franklin FD": "[claude].[vw_AVL_FFD_Incident]",
-        "FKPD": "[claude].[vw_AVL_FPD_Incident]",
-      }
-      const viewName = viewMap[jurisdiction]
-      if (!viewName) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Error: Invalid jurisdiction '${jurisdiction}'. Must be 'Franklin FD' or 'FKPD'.`,
-            },
-          ],
-        }
-      }
-
       const maxLimit = Math.min(Math.max(limit, 1), 5000)
+
+      const params: any[] = [incidentNumber]
+      const filters: string[] = [`incident_number = $1`]
+
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        filters.push(`jurisdiction = $${ params.length }`)
+      }
 
       // Fuzzy match unit name if provided. Unit call signs are distinct entities
       // (not subcategories), so pin to the single best match, not all qualifying ones.
       let unitMatchInfo = ""
-      let unitFilter = ""
-
       if (unit) {
-        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
+        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction, 0.65)
         const bestMatch = unitMatch.matches[0]
 
         if (bestMatch) {
           unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ bestMatch.value }" (confidence: ${ (bestMatch.score * 100).toFixed(0) }%)\n`
-          unitFilter = `AND [Vehicle Name] = '${ bestMatch.value.replace(/'/g, "''") }'`
+          params.push(bestMatch.value)
+          filters.push(`vehicle_name = $${ params.length }`)
         } else {
           // Fallback to exact match if fuzzy fails
-          unitFilter = `AND [Vehicle Name] = '${ unit.replace(/'/g, "''") }'`
+          params.push(unit)
+          filters.push(`vehicle_name = $${ params.length }`)
           unitMatchInfo = `\nUnit: No fuzzy match found for "${ unit }", using exact match attempt.\n`
         }
       }
 
       const results = await executeQuery(
         `
-        SELECT TOP ${maxLimit}
-          [Date / Time] AS timestamp,
-          [Vehicle Name] AS unit,
-          [Incident Number],
-          [Incident ID],
-          Speed,
-          Heading,
-          Location,
-          Latitude,
-          Longitude,
-          Agency,
-          Jurisdiction
-        FROM ${viewName}
-        WHERE [Incident Number] = '${incidentNumber.replace(/'/g, "''")}'
-          ${unitFilter}
-        ORDER BY [Date / Time] ASC
-        `
+        SELECT
+          date_time AS timestamp,
+          vehicle_name AS unit,
+          incident_number,
+          incident_id,
+          speed,
+          heading,
+          location,
+          latitude,
+          longitude,
+          radio_name,
+          radio_code,
+          agency,
+          jurisdiction
+        FROM avl
+        WHERE ${ filters.join(" AND ") }
+        ORDER BY date_time ASC
+        LIMIT ${ maxLimit }
+        `,
+        params
       )
 
       if (results.length === 0) {

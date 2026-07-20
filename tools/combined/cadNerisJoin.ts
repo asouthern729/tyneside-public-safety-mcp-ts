@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { nerisGet } from "../neris/client"
 import { z } from "zod"
 
@@ -77,32 +77,42 @@ export const cadNerisJoinTool = {
   }) => {
     try {
       // Query CAD for incidents in date range with First Unit Assigned Time
-      const jurisdictionFilter = jurisdiction ? `AND [Jurisdiction] = '${jurisdiction.replace(/'/g, "''")}'` : ""
-      const agencyFilter = agency ? `AND [Agency] = '${agency.replace(/'/g, "''")}'` : ""
+      const params: any[] = [`${ startDate } 00:00:00`, `${ endDate } 23:59:59`]
+      let jurisdictionFilter = ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        jurisdictionFilter = `AND jurisdiction = $${ params.length }`
+      }
+      let agencyFilter = ""
+      if (agency) {
+        params.push(agency)
+        agencyFilter = `AND agency = $${ params.length }`
+      }
 
       const cadResults = await executeQuery(
         `
         SELECT
-          [Incident Number] AS incident_number,
-          [Response Date] AS response_date,
-          [Agency] AS agency,
-          [Jurisdiction] AS jurisdiction,
-          [First Unit Assigned Time] AS first_unit_assigned_time,
-          [Phone Pick Up Time] AS phone_pickup_time,
-          [First Unit Enroute Time] AS first_unit_enroute_time,
-          [First Unit Arrived Time] AS first_unit_arrived_time,
-          [Address] AS address,
-          [Latitude] AS latitude,
-          [Longitude] AS longitude,
-          [Disposition] AS disposition
-        FROM [claude].[vw_CAD_All]
-        WHERE [First Unit Assigned Time] >= '${startDate} 00:00:00'
-          AND [First Unit Assigned Time] < '${endDate} 23:59:59'
-          AND [First Unit Assigned Time] IS NOT NULL
-          ${jurisdictionFilter}
-          ${agencyFilter}
-        ORDER BY [First Unit Assigned Time]
-        `
+          incident_number AS incident_number,
+          response_date AS response_date,
+          agency AS agency,
+          jurisdiction AS jurisdiction,
+          first_unit_assigned_time AS first_unit_assigned_time,
+          phone_pick_up_time AS phone_pickup_time,
+          first_unit_enroute_time AS first_unit_enroute_time,
+          first_unit_arrived_time AS first_unit_arrived_time,
+          address AS address,
+          latitude AS latitude,
+          longitude AS longitude,
+          disposition AS disposition
+        FROM cad
+        WHERE first_unit_assigned_time >= $1
+          AND first_unit_assigned_time < $2
+          AND first_unit_assigned_time IS NOT NULL
+          ${ jurisdictionFilter }
+          ${ agencyFilter }
+        ORDER BY first_unit_assigned_time
+        `,
+        params
       )
 
       // Query NERIS for incidents in date range

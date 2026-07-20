@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const cadCallVolumeTool = {
@@ -12,22 +12,29 @@ export const cadCallVolumeTool = {
   }),
   handler: (async ({ startDate, endDate, jurisdiction, groupByDate = false }: { startDate: string; endDate: string; jurisdiction?: string; groupByDate?: boolean }) => {
     try {
-      const groupByClause = groupByDate ? "CAST([Response Date] AS DATE) AS call_date, " : ""
-      const groupBy = groupByClause ? "CAST([Response Date] AS DATE), [Jurisdiction]" : "[Jurisdiction]"
+      const params: any[] = [`${ startDate } 00:00:00`, `${ endDate } 23:59:59`]
 
-      const jurisdictionFilter = jurisdiction ? `AND [Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'` : ""
+      let jurisdictionFilter = ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        jurisdictionFilter = `AND jurisdiction = $${ params.length }`
+      }
+
+      const groupByClause = groupByDate ? "response_date::date AS call_date, " : ""
+      const groupBy = groupByDate ? "response_date::date, jurisdiction" : "jurisdiction"
 
       const results = await executeQuery(
         `
         SELECT
-          ${ groupByClause }[Jurisdiction],
+          ${ groupByClause }jurisdiction,
           COUNT(*) AS call_count
-        FROM [claude].[vw_CAD_All]
-        WHERE [Response Date] >= '${ startDate } 00:00:00'
-          AND [Response Date] < '${ endDate } 23:59:59'
+        FROM cad
+        WHERE response_date >= $1
+          AND response_date < $2
           ${ jurisdictionFilter }
         GROUP BY ${ groupBy }
-        `
+        `,
+        params
       )
 
       if (results.length === 0) {
@@ -41,7 +48,7 @@ export const cadCallVolumeTool = {
         }
       }
 
-      const summary = results.reduce((sum, row) => sum + (row.call_count || 0), 0)
+      const summary = results.reduce((sum, row) => sum + Number(row.call_count || 0), 0)
       return {
         content: [
           {

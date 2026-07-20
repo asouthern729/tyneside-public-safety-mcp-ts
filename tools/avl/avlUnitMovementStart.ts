@@ -1,60 +1,40 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { fuzzyMatchUnit } from "../avl-lookup/unitMatcher"
 import { z } from "zod"
 
 export const avlUnitMovementStartTool = {
   name: "avl_unit_movement_start",
-  description: "Find the first timestamp each apparatus began moving (Speed > 0) when responding to a specific incident with fuzzy unit name matching. Useful for determining when units left station. Accepts natural language like 'ladder 5' or 'truck 2'.",
+  description: "Find the first timestamp each apparatus began moving (Speed > 0) when responding to a specific incident, with fuzzy unit name matching. Useful for determining when units left station. Accepts natural language like 'ladder 5' or 'truck 2'.",
   inputSchema: z.object({
-    jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
-    incidentId: z.string().describe("Incident ID (numeric portion, or full string with suffix like '2871690-FK' — will parse to integer)"),
+    incidentNumber: z.string().describe("CAD/AVL incident number (varchar, e.g. '2605128269')"),
+    jurisdiction: z.string().optional().describe("Optional: filter to a specific jurisdiction (e.g., 'Franklin FD', 'FKPD')"),
     unit: z.string().optional().describe("Filter to a specific unit with fuzzy matching (e.g., 'ladder 5', 'engine 2', 'L5FK')"),
   }),
-  handler: (async ({ jurisdiction, incidentId, unit }: { jurisdiction: string; incidentId: string; unit?: string }) => {
+  handler: (async ({ incidentNumber, jurisdiction, unit }: { incidentNumber: string; jurisdiction?: string; unit?: string }) => {
     try {
-      const viewMap: Record<string, string> = {
-        "Franklin FD": "[claude].[vw_AVL_FFD]",
-        "FKPD": "[claude].[vw_AVL_FPD]",
-      }
-      const viewName = viewMap[jurisdiction]
-      if (!viewName) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Error: Invalid jurisdiction '${jurisdiction}'. Must be 'Franklin FD' or 'FKPD'.`,
-            },
-          ],
-        }
-      }
+      const params: any[] = [incidentNumber]
+      const filters: string[] = [`incident_number = $1`, `speed > 0`]
 
-      const parsedId = parseInt(incidentId.replace(/[^\d]/g, ""), 10)
-      if (isNaN(parsedId)) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Error: Could not parse incident ID '${incidentId}' as an integer.`,
-            },
-          ],
-        }
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        filters.push(`jurisdiction = $${ params.length }`)
       }
 
       // Fuzzy match unit name if provided. Unit call signs are distinct entities
       // (not subcategories), so pin to the single best match, not all qualifying ones.
       let unitMatchInfo = ""
-      let unitFilter = ""
-
       if (unit) {
-        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction as "Franklin FD" | "FKPD", 0.65)
+        const unitMatch = await fuzzyMatchUnit(unit, jurisdiction, 0.65)
         const bestMatch = unitMatch.matches[0]
 
         if (bestMatch) {
           unitMatchInfo = `\nUnit Fuzzy Match: "${ unit }" → "${ bestMatch.value }" (confidence: ${ (bestMatch.score * 100).toFixed(0) }%)\n`
-          unitFilter = `AND [Vehicle Name] = '${ bestMatch.value.replace(/'/g, "''") }'`
+          params.push(bestMatch.value)
+          filters.push(`vehicle_name = $${ params.length }`)
         } else {
           // Fallback to exact match if fuzzy fails
-          unitFilter = `AND [Vehicle Name] = '${ unit.replace(/'/g, "''") }'`
+          params.push(unit)
+          filters.push(`vehicle_name = $${ params.length }`)
           unitMatchInfo = `\nUnit: No fuzzy match found for "${ unit }", using exact match attempt.\n`
         }
       }
@@ -62,27 +42,26 @@ export const avlUnitMovementStartTool = {
       const results = await executeQuery(
         `
         SELECT
-          [Vehicle Name] AS unit,
-          [Incident Number],
-          [Incident ID],
-          [Date / Time] AS first_movement_time,
-          Speed,
-          Heading,
-          Location,
-          Latitude,
-          Longitude
+          vehicle_name AS unit,
+          incident_number,
+          incident_id,
+          date_time AS first_movement_time,
+          speed,
+          heading,
+          location,
+          latitude,
+          longitude
         FROM (
           SELECT
             *,
-            ROW_NUMBER() OVER (PARTITION BY [Vehicle Name] ORDER BY [Date / Time]) AS rn
-          FROM ${viewName}
-          WHERE [Incident Number] = '${parsedId}'
-            AND Speed > 0
-            ${unitFilter}
+            ROW_NUMBER() OVER (PARTITION BY vehicle_name ORDER BY date_time) AS rn
+          FROM avl
+          WHERE ${ filters.join(" AND ") }
         ) ranked
         WHERE rn = 1
         ORDER BY first_movement_time
-        `
+        `,
+        params
       )
 
       if (results.length === 0) {
@@ -90,7 +69,7 @@ export const avlUnitMovementStartTool = {
           content: [
             {
               type: "text" as const,
-              text: `No units found that began moving on incident ${parsedId}${unit ? ` for unit ${unit}` : ""}.${unitMatchInfo}`,
+              text: `No units found that began moving on incident ${incidentNumber}${unit ? ` for unit ${unit}` : ""}.${unitMatchInfo}`,
             },
           ],
         }
@@ -100,7 +79,7 @@ export const avlUnitMovementStartTool = {
         content: [
           {
             type: "text" as const,
-            text: `Unit Movement Start — Incident ${parsedId}${unitMatchInfo}\n${formatResults(results)}`,
+            text: `Unit Movement Start — Incident ${incidentNumber}${unitMatchInfo}\n${formatResults(results)}`,
           },
         ],
       }

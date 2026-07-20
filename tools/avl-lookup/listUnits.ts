@@ -3,11 +3,11 @@ import { z } from "zod"
 
 export const listUnitsTool = {
   name: "list_units",
-  description: "List all distinct unit/vehicle names available in AVL data for a specific jurisdiction (cached, refreshed every 6 hours). Use this to understand valid unit names before querying. Useful for discovering exact unit IDs (e.g., E2FK, L5FK, T1FK).",
+  description: "List all distinct unit/vehicle names available in AVL data, optionally filtered to a jurisdiction (cached, refreshed every 6 hours). Use this to understand valid unit names before querying. Useful for discovering exact unit IDs (e.g., E2FK, L5FK, T1FK).",
   inputSchema: z.object({
-    jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
+    jurisdiction: z.string().optional().describe("Filter by jurisdiction (e.g., 'Franklin FD', 'FKPD'). Omit to list units across all jurisdictions."),
   }),
-  handler: (async ({ jurisdiction }: { jurisdiction: "Franklin FD" | "FKPD" }) => {
+  handler: (async ({ jurisdiction }: { jurisdiction?: string }) => {
     try {
       const units = await getUnits(jurisdiction)
 
@@ -16,7 +16,7 @@ export const listUnitsTool = {
           content: [
             {
               type: "text" as const,
-              text: `No units found for jurisdiction '${jurisdiction}'.`,
+              text: `No units found${ jurisdiction ? ` for jurisdiction '${jurisdiction}'` : "" }.`,
             },
           ],
         }
@@ -46,7 +46,7 @@ export const listUnitsTool = {
         grouped[type].push(unit)
       }
 
-      let output = `Available Units for ${jurisdiction} (${ units.length } total):\n\n`
+      let output = `Available Units${ jurisdiction ? ` for ${jurisdiction}` : "" } (${ units.length } total):\n\n`
 
       // Sort by type and display
       const sortedTypes = Object.keys(grouped).sort()
