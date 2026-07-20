@@ -1,62 +1,53 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const avlIncidentResponseTimeTool = {
   name: "avl_incident_response_time",
   description: "Calculate response time metrics for each unit responding to a specific incident using AVL breadcrumb data. Computes first breadcrumb, first movement (Speed > 0), last breadcrumb, peak speed, and elapsed times. Useful for analyzing dispatch-to-enroute and overall response times.",
   inputSchema: z.object({
-    jurisdiction: z.enum(["Franklin FD", "FKPD"]).describe("Jurisdiction: 'Franklin FD' (fire) or 'FKPD' (police)"),
-    incidentNumber: z.string().describe("Incident Number (varchar format, e.g. '2605128269')"),
-    unit: z.string().optional().describe("Filter to a specific vehicle/unit name. Omit to show all units."),
+    incidentNumber: z.string().describe("CAD/AVL incident number (varchar, e.g. '2605128269')"),
+    jurisdiction: z.string().optional().describe("Optional: filter to a specific jurisdiction (e.g., 'Franklin FD', 'FKPD')"),
+    unit: z.string().optional().describe("Filter to a specific vehicle/unit name — exact match only (not fuzzy-matched). Omit to show all units."),
   }),
   handler: (async ({
-    jurisdiction,
     incidentNumber,
+    jurisdiction,
     unit,
   }: {
-    jurisdiction: string
     incidentNumber: string
+    jurisdiction?: string
     unit?: string
   }) => {
     try {
-      const viewMap: Record<string, string> = {
-        "Franklin FD": "[claude].[vw_AVL_FFD_Incident]",
-        "FKPD": "[claude].[vw_AVL_FPD_Incident]",
-      }
-      const viewName = viewMap[jurisdiction]
-      if (!viewName) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Error: Invalid jurisdiction '${jurisdiction}'. Must be 'Franklin FD' or 'FKPD'.`,
-            },
-          ],
-        }
-      }
+      const params: any[] = [incidentNumber]
+      const filters: string[] = [`incident_number = $1`]
 
-      const unitFilter = unit ? `AND [Vehicle Name] = '${unit.replace(/'/g, "''")}'` : ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        filters.push(`jurisdiction = $${ params.length }`)
+      }
+      if (unit) {
+        params.push(unit)
+        filters.push(`vehicle_name = $${ params.length }`)
+      }
 
       const results = await executeQuery(
         `
         SELECT
-          [Vehicle Name] AS unit,
-          MIN([Date / Time]) AS first_breadcrumb,
-          MIN(CASE WHEN Speed > 0 THEN [Date / Time] END) AS first_movement,
-          MAX([Date / Time]) AS last_breadcrumb,
-          MAX(Speed) AS peak_speed_mph,
+          vehicle_name AS unit,
+          MIN(date_time) AS first_breadcrumb,
+          MIN(CASE WHEN speed > 0 THEN date_time END) AS first_movement,
+          MAX(date_time) AS last_breadcrumb,
+          MAX(speed) AS peak_speed_mph,
           COUNT(*) AS total_breadcrumbs,
-          DATEDIFF(second, MIN([Date / Time]), MAX([Date / Time])) AS elapsed_tracking_sec,
-          DATEDIFF(second,
-            MIN([Date / Time]),
-            MIN(CASE WHEN Speed > 0 THEN [Date / Time] END)
-          ) AS time_to_move_sec
-        FROM ${viewName}
-        WHERE [Incident Number] = '${incidentNumber.replace(/'/g, "''")}'
-          ${unitFilter}
-        GROUP BY [Vehicle Name]
+          EXTRACT(EPOCH FROM (MAX(date_time) - MIN(date_time)))::int AS elapsed_tracking_sec,
+          EXTRACT(EPOCH FROM (MIN(CASE WHEN speed > 0 THEN date_time END) - MIN(date_time)))::int AS time_to_move_sec
+        FROM avl
+        WHERE ${ filters.join(" AND ") }
+        GROUP BY vehicle_name
         ORDER BY first_breadcrumb
-        `
+        `,
+        params
       )
 
       if (results.length === 0) {

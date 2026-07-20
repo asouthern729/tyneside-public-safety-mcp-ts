@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const cadTopCallTypesTool = {
@@ -12,27 +12,36 @@ export const cadTopCallTypesTool = {
   }),
   handler: (async ({ jurisdiction, startDate, endDate, limit = 20 }: { jurisdiction?: string; startDate?: string; endDate?: string; limit?: number }) => {
     try {
+      const params: any[] = []
       let dateFilter = ""
       if (startDate && endDate) {
-        dateFilter = `AND [Response Date] >= '${ startDate } 00:00:00'
-          AND [Response Date] < '${ endDate } 23:59:59'`
+        params.push(`${ startDate } 00:00:00`, `${ endDate } 23:59:59`)
+        dateFilter = `AND response_date >= $${ params.length - 1 } AND response_date < $${ params.length }`
       }
 
-      const jurisdictionFilter = jurisdiction ? `AND [Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'` : ""
+      let jurisdictionFilter = ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        jurisdictionFilter = `AND jurisdiction = $${ params.length }`
+      }
+
       const topLimit = Math.min(Math.max(limit, 1), 100)
+      params.push(topLimit)
 
       const results = await executeQuery(
         `
-        SELECT TOP ${ topLimit }
-          [Incident Type],
+        SELECT
+          incident_type,
           COUNT(*) AS call_count
-        FROM [claude].[vw_CAD_All]
+        FROM cad
         WHERE 1=1
           ${ dateFilter }
           ${ jurisdictionFilter }
-        GROUP BY [Incident Type]
+        GROUP BY incident_type
         ORDER BY call_count DESC
-        `
+        LIMIT $${ params.length }
+        `,
+        params
       )
 
       if (results.length === 0) {

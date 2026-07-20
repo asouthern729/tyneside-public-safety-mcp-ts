@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const cadCallsByHourTool = {
@@ -11,26 +11,32 @@ export const cadCallsByHourTool = {
   }),
   handler: (async ({ jurisdiction, startDate, endDate }: { jurisdiction?: string; startDate?: string; endDate?: string }) => {
     try {
+      const params: any[] = []
       let dateFilter = ""
       if (startDate && endDate) {
-        dateFilter = `AND [Response Date] >= '${ startDate } 00:00:00'
-          AND [Response Date] < '${ endDate } 23:59:59'`
+        params.push(`${ startDate } 00:00:00`, `${ endDate } 23:59:59`)
+        dateFilter = `AND response_date >= $${ params.length - 1 } AND response_date < $${ params.length }`
       }
 
-      const jurisdictionFilter = jurisdiction ? `AND [Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'` : ""
+      let jurisdictionFilter = ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        jurisdictionFilter = `AND jurisdiction = $${ params.length }`
+      }
 
       const results = await executeQuery(
         `
         SELECT
-          DATEPART(HOUR, [Response Date]) AS hour_of_day,
+          EXTRACT(HOUR FROM response_date)::int AS hour_of_day,
           COUNT(*) AS call_count
-        FROM [claude].[vw_CAD_All]
+        FROM cad
         WHERE 1=1
           ${ dateFilter }
           ${ jurisdictionFilter }
-        GROUP BY DATEPART(HOUR, [Response Date])
+        GROUP BY EXTRACT(HOUR FROM response_date)
         ORDER BY hour_of_day
-        `
+        `,
+        params
       )
 
       if (results.length === 0) {

@@ -1,4 +1,4 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const cadCallsByDayOfWeekTool = {
@@ -11,27 +11,35 @@ export const cadCallsByDayOfWeekTool = {
   }),
   handler: (async ({ jurisdiction, startDate, endDate }: { jurisdiction?: string; startDate?: string; endDate?: string }) => {
     try {
+      const params: any[] = []
       let dateFilter = ""
       if (startDate && endDate) {
-        dateFilter = `AND [Response Date] >= '${ startDate } 00:00:00'
-          AND [Response Date] < '${ endDate } 23:59:59'`
+        params.push(`${ startDate } 00:00:00`, `${ endDate } 23:59:59`)
+        dateFilter = `AND response_date >= $${ params.length - 1 } AND response_date < $${ params.length }`
       }
 
-      const jurisdictionFilter = jurisdiction ? `AND [Jurisdiction] = '${ jurisdiction.replace(/'/g, "''") }'` : ""
+      let jurisdictionFilter = ""
+      if (jurisdiction) {
+        params.push(jurisdiction)
+        jurisdictionFilter = `AND jurisdiction = $${ params.length }`
+      }
 
+      // Postgres EXTRACT(DOW ...) is 0=Sunday..6=Saturday; +1 preserves the
+      // 1=Sunday..7=Saturday convention this tool has always documented.
       const results = await executeQuery(
         `
         SELECT
-          DATEPART(WEEKDAY, [Response Date]) AS day_of_week,
-          DATENAME(WEEKDAY, [Response Date]) AS day_name,
+          (EXTRACT(DOW FROM response_date) + 1)::int AS day_of_week,
+          TRIM(TO_CHAR(response_date, 'Day')) AS day_name,
           COUNT(*) AS call_count
-        FROM [claude].[vw_CAD_All]
+        FROM cad
         WHERE 1=1
           ${ dateFilter }
           ${ jurisdictionFilter }
-        GROUP BY DATEPART(WEEKDAY, [Response Date]), DATENAME(WEEKDAY, [Response Date])
+        GROUP BY EXTRACT(DOW FROM response_date), TRIM(TO_CHAR(response_date, 'Day'))
         ORDER BY day_of_week
-        `
+        `,
+        params
       )
 
       if (results.length === 0) {

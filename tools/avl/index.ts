@@ -1,6 +1,5 @@
 export { avlUnitMovementStartTool } from "./avlUnitMovementStart"
-export { avlUnitTrackTool } from "./avlUnitTrack"
-export { avlIncidentTrackTool } from "./avlIncidentTrack"
+export { avlTrackTool } from "./avlTrack"
 export { avlIncidentResponseTimeTool } from "./avlIncidentResponseTime"
 export { avlQueryTool } from "./avlQuery"
 export { renderBreadcrumbReportTool } from "./renderBreadcrumbReport"

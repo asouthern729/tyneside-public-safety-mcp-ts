@@ -1,16 +1,16 @@
-import { executeQuery } from "../mssql/connection"
+import { executeQuery } from "../postgres/connection"
 import { z } from "zod"
 
 export const cadQueryTool = {
   name: "cad_query",
-  description: "Execute a read-only SQL SELECT query against [claude].[vw_CAD_All] in the CAD database. Use this for targeted lookups and custom analysis not covered by the other CAD tools. Returns all selected columns including raw timestamps, which can be verbose for large result sets — for broad analytical queries returning many rows, use cad_incident_search instead. Only SELECT statements are permitted. Note: [Incident Number] is stored as varchar — use single-quoted string comparisons (e.g., WHERE [Incident Number] = '2606129975').",
+  description: "Execute a read-only SQL SELECT query against the `cad` table for targeted lookups and custom analysis not covered by the other CAD tools. Returns all selected columns including raw timestamps, which can be verbose for large result sets — for broad analytical queries returning many rows, use cad_incident_search instead. Only SELECT statements are permitted. Note: incident_number is stored as varchar — use single-quoted string comparisons (e.g., WHERE incident_number = '2606129975').",
   inputSchema: z.object({
-    sql: z.string().describe("SELECT query to execute against [claude].[vw_CAD_All]"),
+    sql: z.string().describe("SELECT query to execute against the `cad` table"),
     limit: z.number().optional().describe("Maximum number of rows to return (default: 500, max: 10000)"),
   }),
   handler: (async ({ sql, limit = 500 }: { sql: string; limit?: number }) => {
     try {
-      const trimmedSql = sql.trim()
+      const trimmedSql = sql.trim().replace(/;+\s*$/, "")
 
       // Validate it's a SELECT statement
       if (!/^\s*SELECT\b/i.test(trimmedSql)) {
@@ -24,21 +24,21 @@ export const cadQueryTool = {
         }
       }
 
-      // Validate it references [claude].[vw_CAD_All]
-      if (!/\[\s*claude\s*\]\s*\.\s*\[\s*vw_CAD_All\s*\]|\bvw_CAD_All\b/i.test(trimmedSql)) {
+      // Validate it references the cad table
+      if (!/\bcad\b/i.test(trimmedSql)) {
         return {
           content: [
             {
               type: "text" as const,
-              text: "Error: Query must reference [claude].[vw_CAD_All].",
+              text: "Error: Query must reference the `cad` table.",
             },
           ],
         }
       }
 
       const maxLimit = Math.min(Math.max(limit, 1), 10000)
-      const hasTopOrLimit = /\b(TOP|LIMIT|OFFSET|FETCH)\b/i.test(trimmedSql)
-      const limitedSql = hasTopOrLimit ? trimmedSql : `${ trimmedSql } OFFSET 0 ROWS FETCH NEXT ${ maxLimit } ROWS ONLY`
+      const hasLimitOrOffset = /\b(LIMIT|OFFSET)\b/i.test(trimmedSql)
+      const limitedSql = hasLimitOrOffset ? trimmedSql : `${ trimmedSql } LIMIT ${ maxLimit }`
 
       const results = await executeQuery(limitedSql)
 
